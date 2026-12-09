@@ -1,1 +1,68 @@
-# ai-web-edit
+# Writer
+
+General purpose TypeScript writing app for Ollama Cloud. React + Vite frontend, Express server; documents and their undo history live in the current browser's local storage. No server database or document account system is needed. Browser profiles isolate users; clearing browser storage removes their files. Chats and credentials are held in memory and reset on reload. The UI explains which content is sent to Ollama.
+
+## Run
+
+Requires Node 22.19+ (use Node 22 on Railway).
+
+```sh
+npm ci
+npm run dev
+```
+
+Open http://localhost:5173. Enter your Ollama API key in Settings. Alternatively, export `OLLAMA_API_KEY` and `APP_PASSWORD` in the server environment, then enter the password in Settings. `.env.example` lists the variables; environment files are not automatically loaded. For local development you may use Node's `--env-file` support or export the variables in your shell.
+
+```sh
+npm run build
+npm start
+```
+
+Production listens on `0.0.0.0:$PORT` (3001 by default), serving frontend and API together. Default model is exactly `deepseek-v4.1-flash:1017-cloud`; change it in Settings if your Ollama account does not provide that model. There is no silent fallback. Live model availability and inference require a valid Ollama key.
+
+## Railway
+
+Deploy this repository as a Railway service. `railway.json` supplies the build, start command, health check, and restart policy. Set `NIXPACKS_NODE_VERSION=22`. Set `OLLAMA_API_KEY` and a strong `APP_PASSWORD`, or leave both unset and let users enter their own keys. A shared server key cannot be used without an app password. Railway provides `PORT` and HTTPS. No volume or database is required. Deployment has been prepared locally; this repository does not contain Railway credentials or a deployed service.
+
+HTML uses `Cache-Control: no-cache` so every visit revalidates it. Content-hashed JS/CSS assets use one-year immutable caching. Missing assets return an error rather than the SPA HTML. There is no service worker to retain an obsolete app shell.
+
+## Editing and tools
+
+The visual document is a sandboxed editable iframe. HTML body markup and CSS are the source of truth. Typing and formatting save immediately; the agent can work at the same time. Undo reverses both user and agent source changes, retaining the latest 100 snapshots per document. Every undo increments the revision to invalidate pending edits. Undo remains available while the agent runs; use Stop before Undo if you want to halt further agent actions.
+
+The agent is a simple streaming tool loop with a short system prompt. Each model request includes fresh UTC time, title, and revision, and the datetime tool can query time explicitly. Document contents are read on demand, not injected wholesale into every prompt. All model text, any returned thinking, requests, tool arguments, results, errors, and token usage are accessible in the activity log. This displays activity returned by the provider; it cannot show hidden provider internals. Stop aborts inference and pending network tools; completed edits remain undoable.
+
+- `read_doc`: HTML or CSS, inclusive numbered line ranges, maximum 200 lines per call.
+- `find_doc`: safe RE2 regex search, supports i/m/s flags and patterns spanning lines, range, context (up to 10), and result limit (up to 100). RE2 intentionally excludes backreferences and lookbehind, preventing catastrophic backtracking.
+- `edit_doc`: one atomic exact replacement, requiring the current revision and numbered old/new lines. Both sides use `lineNumber contents`. The old text must match precisely. New numbering starts at the first old line. Empty replacement deletes; insertions include an unchanged anchor in both sides. A stale edit returns an error to the model to re-read and retry.
+- `math`: finite scalar arithmetic and common mathematical functions, without evaluation of arbitrary JavaScript, assignments, imports, or matrices.
+- `web_search` and `web_fetch`: Ollama's authenticated hosted endpoints, with errors visible in activity.
+
+Example edit arguments:
+
+```json
+{
+  "source": "html",
+  "revision": 2,
+  "oldLines": "4 <p>Original.</p>",
+  "newLines": "4 <p>Revised.</p>\n5 <p>Added.</p>"
+}
+```
+
+Context usage comes from Ollama's latest prompt/output counts. The capacity setting is user-configurable (128,000 initially); it is not asserted to be the model's discovered limit. Start New chat to reset conversation context. History is not automatically truncated or summarized.
+
+## Files and PDF
+
+Export source downloads one ZIP containing `document.html` and `styles.css`. Import source accepts the same ZIP in one file selection and creates a document. External stylesheets and active HTML (scripts, forms, embeds, etc.) are excluded. CSS is preserved; imported source should contain body markup, with styles in `styles.css`. Images may use data or HTTPS URLs. Source export is a snapshot of the current HTML/CSS; undo history is kept in the browser rather than the source ZIP.
+
+PDF / Print opens the browser print dialog for just the document; choose Save as PDF. Page rendering uses the source CSS, including print rules. Final pagination and available PDF destinations depend on the browser. There is no server PDF rendering service.
+
+## Verification
+
+```sh
+npm run build
+npm test
+npm audit
+```
+
+Vitest unit/integration tests cover numbered read/edit/search tools, safety and concurrent revision conflicts, undo, multiple-document browser storage/deletion, visual edits, source ZIP round trips and sanitization, PDF print invocation, Markdown chat, token usage and New chat, streamed tool cycles, stop, upstream errors, API authentication, math, Ollama web routing, datetime injection, and production cache headers. Build before testing because cache-header integration tests inspect the production output. Provider calls are mocked; no paid live inference is run by tests. UI integration tests run in jsdom; final visual rendering, selection behavior and PDF pagination should also be checked manually in a browser.

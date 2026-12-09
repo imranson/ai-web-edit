@@ -1,0 +1,267 @@
+import express from "express";
+import path from "node:path";
+import { z } from "zod";
+import { create, all } from "mathjs";
+import { tools, systemPrompt } from "../src/protocol.js";
+const math = create(all);
+const evaluate = math.evaluate.bind(math);
+math.import(
+  {
+    import: () => {
+      throw Error("Unavailable");
+    },
+    createUnit: () => {
+      throw Error("Unavailable");
+    },
+    evaluate: () => {
+      throw Error("Unavailable");
+    },
+    parse: () => {
+      throw Error("Unavailable");
+    },
+    simplify: () => {
+      throw Error("Unavailable");
+    },
+    derivative: () => {
+      throw Error("Unavailable");
+    },
+  },
+  { override: true },
+);
+export function createApp(
+  fetcher: typeof fetch = fetch,
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  const app = express();
+  app.disable("x-powered-by");
+  app.set("trust proxy", 1);
+  app.use(express.json({ limit: "8mb" }));
+  app.use((req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    if (req.path.startsWith("/api")) res.setHeader("Cache-Control", "no-store");
+    next();
+  });
+  app.get("/api/health", (_req, res) => res.json({ ok: true }));
+  app.use("/api", (req, res, next) => {
+    if (
+      req.headers.origin &&
+      req.headers.origin !== `${req.protocol}://${req.headers.host}`
+    ) {
+      res.status(403).json({ error: "Origin rejected" });
+      return;
+    }
+    if (
+      env.APP_PASSWORD &&
+      req.headers["x-app-password"] !== env.APP_PASSWORD
+    ) {
+      res.status(401).json({ error: "Enter the app password in settings" });
+      return;
+    }
+    if (
+      env.OLLAMA_API_KEY &&
+      !env.APP_PASSWORD &&
+      !req.headers["x-ollama-key"]
+    ) {
+      res
+        .status(503)
+        .json({
+          error:
+            "Set APP_PASSWORD to protect the shared server key, or supply your own Ollama key",
+        });
+      return;
+    }
+    next();
+  });
+  const auth = (req: express.Request) => {
+    const key = req.headers["x-ollama-key"] || env.OLLAMA_API_KEY;
+    if (typeof key !== "string" || !key)
+      throw Error("Set an Ollama API key in settings or on the server");
+    return {
+      Authorization: `Bearer ${key}`,
+      "Content-Type": "application/json",
+    };
+  };
+  app.post("/api/chat", async (req, res) => {
+    const abort = new AbortController();
+    res.on("close", () => abort.abort());
+    try {
+      const data = z
+        .object({
+          model: z.string().min(1).max(200),
+          messages: z
+            .array(
+              z.object({
+                role: z.enum(["user", "assistant", "tool"]),
+                content: z.string(),
+                thinking: z.string().optional(),
+                tool_name: z.string().optional(),
+                tool_calls: z.array(z.any()).optional(),
+              }),
+            )
+            .max(1000),
+          title: z.string(),
+          revision: z.number().int(),
+        })
+        .parse(req.body);
+      const upstream = await fetcher("https://ollama.com/api/chat", {
+        method: "POST",
+        headers: auth(req),
+        signal: abort.signal,
+        body: JSON.stringify({
+          model: data.model,
+          messages: [
+            {
+              role: "system",
+              content: systemPrompt(
+                new Date().toISOString(),
+                data.title,
+                data.revision,
+              ),
+            },
+            ...data.messages,
+          ],
+          tools,
+          stream: true,
+        }),
+      });
+      if (!upstream.ok)
+        throw Error(
+          `Ollama ${upstream.status}: ${(await upstream.text()).slice(0, 1500)}`,
+        );
+      if (!upstream.body) throw Error("Empty Ollama response");
+      res.type("application/x-ndjson");
+      res.flushHeaders();
+      const reader = upstream.body.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (abort.signal.aborted) break;
+          if (!res.write(value))
+            await new Promise<void>((resolve) => {
+              res.once("drain", resolve);
+              res.once("close", resolve);
+            });
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      res.end();
+    } catch (e) {
+      if (!res.headersSent)
+        res.status(400).json({ error: (e as Error).message });
+      else res.end(JSON.stringify({ error: (e as Error).message }) + "\n");
+    }
+  });
+  app.post("/api/tool", async (req, res) => {
+    try {
+      const { name, args } = z
+        .object({
+          name: z.enum(["web_search", "web_fetch", "math"]),
+          args: z.record(z.string(), z.unknown()),
+        })
+        .parse(req.body);
+      if (name === "math") {
+        const { expression } = z
+          .object({ expression: z.string().min(1).max(500) })
+          .parse(args);
+        const result = safeMath(expression, evaluate);
+        res.json({ result });
+        return;
+      }
+      const body =
+        name === "web_search"
+          ? z
+              .object({
+                query: z.string().min(1).max(2000),
+                max_results: z.number().int().min(1).max(10).optional(),
+              })
+              .parse(args)
+          : z
+              .object({
+                url: z
+                  .string()
+                  .url()
+                  .refine((s) => /^https?:/.test(s)),
+              })
+              .parse(args);
+      const response = await fetcher(`https://ollama.com/api/${name}`, {
+        method: "POST",
+        headers: auth(req),
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(60000),
+      });
+      if (!response.ok)
+        throw Error(
+          `Ollama ${response.status}: ${(await response.text()).slice(0, 1000)}`,
+        );
+      res.json(await response.json());
+    } catch (e) {
+      res.status(400).json({ error: (e as Error).message });
+    }
+  });
+  app.use(
+    "/assets",
+    express.static(path.resolve("dist/assets"), {
+      immutable: true,
+      maxAge: "1y",
+      fallthrough: false,
+    }),
+  );
+  app.use(
+    express.static(path.resolve("dist"), {
+      index: false,
+      setHeaders: (res) => res.setHeader("Cache-Control", "no-cache"),
+    }),
+  );
+  app.get("/{*path}", (_req, res) => {
+    res.setHeader("Cache-Control", "no-cache");
+    res.sendFile(path.resolve("dist/index.html"));
+  });
+  return app;
+}
+import { parse } from "mathjs";
+export function safeMath(expression: string, run = evaluate) {
+  const node = parse(expression);
+  let count = 0;
+  node.traverse((n) => {
+    if (
+      ++count > 100 ||
+      ![
+        "OperatorNode",
+        "ConstantNode",
+        "ParenthesisNode",
+        "FunctionNode",
+        "SymbolNode",
+      ].includes(n.type)
+    )
+      throw Error("Only scalar mathematical expressions are supported");
+    if (
+      n.type === "SymbolNode" &&
+      ![
+        "pi",
+        "e",
+        "tau",
+        "sqrt",
+        "abs",
+        "sin",
+        "cos",
+        "tan",
+        "log",
+        "log10",
+        "exp",
+        "round",
+        "floor",
+        "ceil",
+        "min",
+        "max",
+      ].includes((n as any).name)
+    )
+      throw Error("Unsupported symbol");
+  });
+  const result = run(expression);
+  if (typeof result !== "number" || !Number.isFinite(result))
+    throw Error("Result must be a finite number");
+  return result;
+}
