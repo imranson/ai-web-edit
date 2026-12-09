@@ -26,6 +26,8 @@ Production listens on `0.0.0.0:$PORT` (3001 by default), serving frontend and AP
 
 Deploy this repository as a Railway service. `railway.json` supplies the build, start command, health check, and restart policy. Set `NIXPACKS_NODE_VERSION=22`. Set `OLLAMA_API_KEY`; optionally set `OLLAMA_MODEL`. Railway provides `PORT` and HTTPS. No volume or database is required. Deployment has been prepared locally; this repository does not contain Railway credentials or a deployed service.
 
+Nixpacks runs `npm ci` in its install phase; the build command runs only `npm run build`. Repeating `npm ci` during the build tries to remove Nixpacks' mounted `node_modules/.cache` directory and fails with `EBUSY`.
+
 HTML uses `Cache-Control: no-cache` so every visit revalidates it. Content-hashed JS/CSS assets use one-year immutable caching. Missing assets return an error rather than the SPA HTML. There is no service worker to retain an obsolete app shell.
 
 ## Editing and tools
