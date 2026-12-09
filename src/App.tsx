@@ -71,8 +71,15 @@ export default function App() {
   const controller = useRef<AbortController | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const importInput = useRef<HTMLInputElement>(null);
+  const messageInput = useRef<HTMLTextAreaElement>(null);
   const [frameVersion, setFrameVersion] = useState(0);
   const [clock, setClock] = useState(new Date());
+  useEffect(() => {
+    const input = messageInput.current;
+    if (!input || !chatOpen) return;
+    input.style.height = "auto";
+    input.style.height = `${Math.min(input.scrollHeight, 144)}px`;
+  }, [prompt, chatOpen]);
   useEffect(() => {
     const abort = new AbortController();
     fetch("/api/config", { signal: abort.signal })
@@ -665,7 +672,14 @@ export default function App() {
               New chat
             </button>
           </div>
-          <div className="context">
+          <div
+            className="context"
+            title={
+              capacity !== null
+                ? `Model capacity: ${capacity.toLocaleString()} tokens · from Ollama`
+                : "Model capacity unavailable"
+            }
+          >
             <span>
               {usage === null
                 ? "Context: awaiting model usage"
@@ -680,13 +694,9 @@ export default function App() {
                 max={capacity}
               />
             )}
-            <small>
-              {capacityError
-                ? `Capacity unavailable: ${capacityError}`
-                : capacity !== null
-                  ? `Model capacity: ${capacity.toLocaleString()} tokens · from Ollama`
-                  : "Loading model capacity…"}
-            </small>
+            {capacityError && (
+              <small>Capacity unavailable: {capacityError}</small>
+            )}
           </div>
           <div className="transcript" aria-live="polite">
             {!timeline.length && (
@@ -757,6 +767,8 @@ export default function App() {
           </div>
           <form onSubmit={send}>
             <textarea
+              ref={messageInput}
+              rows={1}
               aria-label="Message"
               placeholder="Ask the assistant…"
               value={prompt}

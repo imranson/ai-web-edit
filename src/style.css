@@ -391,8 +391,14 @@ iframe {
   background: #fcfdfb;
 }
 .chat > .toolbar {
-  min-height: 65px;
+  min-height: 44px;
+  padding: 6px 12px;
+  flex-wrap: nowrap;
   flex-shrink: 0;
+}
+.chat button {
+  min-height: 28px;
+  padding: 4px 8px;
 }
 .assistant-heading {
   display: flex;
@@ -405,10 +411,11 @@ iframe {
   font-size: 20px;
 }
 .context {
-  padding: 12px 16px;
+  padding: 6px 12px 8px;
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   font-size: 11px;
   border-bottom: 1px solid var(--border);
   color: var(--muted);
@@ -437,30 +444,30 @@ progress::-moz-progress-bar {
   background: var(--accent);
 }
 .transcript {
-  padding: 18px;
+  padding: 12px;
   flex: 1;
   overflow: auto;
   overflow-wrap: anywhere;
-  min-height: 120px;
+  min-height: 0;
 }
 .chat-welcome {
-  padding: 28px 5px;
+  padding: 12px 0;
   color: var(--muted);
 }
 .welcome-mark {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 30px;
+  height: 30px;
   background: #eaf1e7;
   border: 1px solid #dce8d8;
-  border-radius: 12px;
-  font-size: 26px;
+  border-radius: 8px;
+  font-size: 20px;
   color: var(--accent);
 }
 .chat-welcome h2 {
-  margin: 18px 0 10px;
-  font-size: 22px;
+  margin: 12px 0 6px;
+  font-size: 19px;
   line-height: 1.35;
   font-weight: 550;
   letter-spacing: -0.6px;
@@ -468,17 +475,17 @@ progress::-moz-progress-bar {
 }
 .chat-welcome p {
   font-size: 13px;
-  line-height: 1.75;
+  line-height: 1.5;
 }
 .chat-welcome small {
   display: block;
-  margin-top: 20px;
+  margin-top: 12px;
   font-size: 10px;
   line-height: 1.7;
 }
 article {
-  margin-bottom: 22px;
-  line-height: 1.7;
+  margin-bottom: 14px;
+  line-height: 1.55;
   font-size: 13px;
 }
 article > b {
@@ -486,7 +493,7 @@ article > b {
   color: var(--accent);
 }
 article p {
-  margin: 6px 0;
+  margin: 4px 0;
 }
 article pre {
   overflow: auto;
@@ -503,10 +510,11 @@ article th {
   padding: 5px;
 }
 form {
-  margin: 0 12px 12px;
+  flex-shrink: 0;
+  margin: 0 8px 8px;
   border: 1px solid #d4ddd1;
-  border-radius: 12px;
-  padding: 10px;
+  border-radius: 10px;
+  padding: 6px;
   background: #fff;
   box-shadow: 0 3px 12px #28352f06;
 }
@@ -515,8 +523,11 @@ form:focus-within {
 }
 textarea {
   width: 100%;
-  min-height: 85px;
-  resize: vertical;
+  display: block;
+  min-height: 34px;
+  max-height: 144px;
+  overflow-y: auto;
+  resize: none;
   border: 0;
   padding: 5px;
   font-size: 13px;
@@ -531,17 +542,21 @@ textarea::placeholder {
 }
 form .toolbar {
   border: 0;
-  padding: 8px 3px 0;
+  padding: 4px 2px 0;
+  flex-wrap: nowrap;
   background: transparent;
 }
 form small {
-  max-width: 190px;
-  overflow-wrap: anywhere;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
   font-size: 10px;
 }
 .activity {
-  margin-bottom: 16px;
+  margin-bottom: 8px;
   color: var(--muted);
   font-size: 12px;
   overflow-wrap: anywhere;
@@ -566,7 +581,7 @@ details {
   background: white;
 }
 summary {
-  padding: 10px;
+  padding: 6px 8px;
   cursor: pointer;
   font-size: 12px;
   color: var(--muted);
