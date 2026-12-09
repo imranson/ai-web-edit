@@ -370,6 +370,18 @@ nav .selected {
   color: var(--muted);
   white-space: nowrap;
 }
+.zoom-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.zoom-controls select {
+  min-height: 26px;
+  padding: 2px 4px;
+  font-size: 11px;
+  background: transparent;
+}
 iframe {
   display: block;
   width: 100%;
@@ -633,6 +645,11 @@ summary {
   }
   .formatbar small {
     font-size: 10px;
+  }
+}
+@container (max-width: 480px) {
+  .document-stats {
+    display: none;
   }
 }
 @media (max-width: 1100px) {

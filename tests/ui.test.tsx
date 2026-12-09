@@ -603,3 +603,53 @@ it("retains partial responses and places stream errors after them", async () => 
   expect(entries[2].textContent).toContain("Partial response");
   expect(entries[3].textContent).toContain("Stream interrupted");
 });
+
+it("adjusts document zoom without reloading or saving view settings into the document", () => {
+  const initial = { ...createDoc(), html: "<p>Original</p>" };
+  localStorage.setItem(STORAGE_KEY, JSON.stringify([initial]));
+  render(<App />);
+  const frame = screen.getByTitle<HTMLIFrameElement>("Editable document");
+  fireEvent.load(frame);
+  const body = frame.contentDocument!.body;
+  body.innerHTML = "<p>Unsaved writing</p>";
+  fireEvent.input(body);
+  const source = frame.srcdoc;
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  expect(screen.getByLabelText<HTMLSelectElement>("Zoom level").value).toBe(
+    "125",
+  );
+  expect(frame.contentDocument!.documentElement.style.zoom).toBe("1.25");
+  expect(frame.srcdoc).toBe(source);
+  expect(frame.contentDocument!.body).toBe(body);
+  expect(body.innerHTML).toBe("<p>Unsaved writing</p>");
+  expect(loadDocs(localStorage)[0]).toEqual(initial);
+  fireEvent.change(screen.getByLabelText("Zoom level"), {
+    target: { value: "50" },
+  });
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "Zoom out" })
+      .disabled,
+  ).toBe(true);
+  fireEvent.change(screen.getByLabelText("Zoom level"), {
+    target: { value: "200" },
+  });
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "Zoom in" }).disabled,
+  ).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+  expect(screen.getByLabelText<HTMLSelectElement>("Zoom level").value).toBe(
+    "175",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  const saved = loadDocs(localStorage)[0];
+  expect(saved.html).toBe("<p>Unsaved writing</p>");
+  expect(saved.css).toBe(initial.css);
+  expect(saved.revision).toBe(1);
+  fireEvent.click(screen.getByRole("button", { name: "+ New document" }));
+  fireEvent.load(frame);
+  expect(frame.contentDocument!.documentElement.style.zoom).toBe("1.75");
+  fireEvent.change(screen.getByLabelText("Zoom level"), {
+    target: { value: "100" },
+  });
+  expect(frame.contentDocument!.documentElement.style.zoom).toBe("1");
+});

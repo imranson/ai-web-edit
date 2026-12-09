@@ -25,6 +25,7 @@ import {
 import { runAgent } from "./agent";
 import { appendActivity, activityStatus, type ChatEntry } from "./activity";
 import type { Message, ToolCall } from "./protocol";
+const ZOOM_LEVELS = [50, 75, 100, 125, 150, 175, 200];
 export default function App() {
   const [storedDocs] = useState(() => loadDocs(localStorage));
   const [docs, setDocs] = useState<Doc[]>(() =>
@@ -60,6 +61,9 @@ export default function App() {
   const [error, setError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [chatOpen, setChatOpen] = useState(true);
+  const [zoom, setZoom] = useState(100);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
   const [model, setModel] = useState("");
   const [capacity, setCapacity] = useState<number | null>(null);
   const [capacityError, setCapacityError] = useState("");
@@ -170,11 +174,21 @@ export default function App() {
     setFrameVersion((v) => v + 1);
   }
   useEffect(() => {
+    const root = frame.current?.contentDocument?.documentElement;
+    if (root) root.style.zoom = String(zoom / 100);
+  }, [zoom]);
+  useEffect(() => {
     if (!active || !frame.current) return;
     const el = frame.current;
     const onLoad = () => {
-      const body = el.contentDocument?.body;
+      const doc = el.contentDocument;
+      const body = doc?.body;
       if (!body) return;
+      // Keep view settings outside the editable body and saved source.
+      doc.documentElement.style.zoom = String(zoomRef.current / 100);
+      const printStyle = doc.createElement("style");
+      printStyle.textContent = "@media print { :root { zoom: 1 !important; } }";
+      doc.head.append(printStyle);
       body.addEventListener("keydown", (event) => {
         if (
           (event.ctrlKey || event.metaKey) &&
@@ -637,7 +651,44 @@ export default function App() {
                   ))}
                 </div>
                 <span className="spacer" />
-                <small>
+                <div
+                  className="zoom-controls"
+                  role="group"
+                  aria-label="Document zoom"
+                >
+                  <button
+                    aria-label="Zoom out"
+                    title="Zoom out"
+                    disabled={zoom === ZOOM_LEVELS[0]}
+                    onClick={() =>
+                      setZoom(ZOOM_LEVELS[ZOOM_LEVELS.indexOf(zoom) - 1])
+                    }
+                  >
+                    −
+                  </button>
+                  <select
+                    aria-label="Zoom level"
+                    value={zoom}
+                    onChange={(event) => setZoom(Number(event.target.value))}
+                  >
+                    {ZOOM_LEVELS.map((level) => (
+                      <option key={level} value={level}>
+                        {level}%
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    aria-label="Zoom in"
+                    title="Zoom in"
+                    disabled={zoom === ZOOM_LEVELS.at(-1)}
+                    onClick={() =>
+                      setZoom(ZOOM_LEVELS[ZOOM_LEVELS.indexOf(zoom) + 1])
+                    }
+                  >
+                    +
+                  </button>
+                </div>
+                <small className="document-stats">
                   Revision {active.revision} ·{" "}
                   {
                     active.html
