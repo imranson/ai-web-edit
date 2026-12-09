@@ -540,6 +540,15 @@ form small {
   color: var(--muted);
   font-size: 10px;
 }
+.activity {
+  margin-bottom: 16px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.activity > p {
+  margin: 0;
+}
 .event {
   padding: 8px;
   border-bottom: 1px solid var(--border);

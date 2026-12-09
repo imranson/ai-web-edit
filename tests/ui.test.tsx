@@ -167,7 +167,7 @@ it("renders streamed Markdown, context usage, activity and new chat", async () =
   fireEvent.click(screen.getByText("Send"));
   await waitFor(() => expect(screen.getByText("Hello").tagName).toBe("STRONG"));
   expect(screen.getByText("Context: 42 / 65,536 tokens (0%)")).toBeTruthy();
-  expect(screen.getByText(/Activity/)).toBeTruthy();
+  expect(screen.getByText("Working on your request…")).toBeTruthy();
   expect(screen.getByText(DEFAULT_MODEL)).toBeTruthy();
   fireEvent.click(screen.getByText("New chat"));
   expect(screen.queryByText("Hello")).toBeNull();
@@ -476,4 +476,130 @@ it("confirms before replacing a draft and can return to the latest saved revisio
     screen.getByRole<HTMLButtonElement>("button", { name: "Load revision" })
       .disabled,
   ).toBe(true);
+});
+
+it("interleaves concise activity with streamed messages across tool cycles and turns", async () => {
+  const response = (chunks: unknown[]) =>
+    new Response(
+      chunks.map((chunk) => JSON.stringify(chunk)).join("\n") + "\n",
+    );
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ model: DEFAULT_MODEL, contextCapacity: 65536 }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        response([
+          { message: { thinking: "Private" } },
+          { message: { thinking: " thinking fragments" } },
+          { message: { content: "I’ll " } },
+          { message: { content: "read it." } },
+          {
+            message: {
+              tool_calls: [
+                {
+                  function: {
+                    name: "read_doc",
+                    arguments: { source: "html", start: 1, end: 2 },
+                  },
+                },
+              ],
+            },
+          },
+          { done: true, prompt_eval_count: 20, eval_count: 8 },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        response([
+          { message: { content: "**All " } },
+          { message: { content: "done**" } },
+          { done: true, prompt_eval_count: 40, eval_count: 2 },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        response([{ message: { content: "Next answer" } }, { done: true }]),
+      ),
+  );
+  const { container } = render(<App />);
+  await waitFor(() => expect(screen.getByText(DEFAULT_MODEL)).toBeTruthy());
+  fireEvent.change(screen.getByLabelText("Message"), {
+    target: { value: "First question" },
+  });
+  fireEvent.click(screen.getByText("Send"));
+  await waitFor(() =>
+    expect(screen.getByText("All done").tagName).toBe("STRONG"),
+  );
+  const transcript = container.querySelector(".transcript")!;
+  expect(
+    Array.from(transcript.children).map((el) =>
+      el.textContent?.split("Arguments")[0].trim(),
+    ),
+  ).toEqual([
+    "YouFirst question",
+    "Working on your request…",
+    "AssistantI’ll read it.",
+    "Read HTML lines 1–2 · complete",
+    "Working on your request…",
+    "AssistantAll done",
+  ]);
+  expect(transcript.querySelectorAll("details")).toHaveLength(1);
+  const details = transcript.querySelector("details")!;
+  expect(details.open).toBe(false);
+  expect(details.textContent).toContain('"source": "html"');
+  expect(details.textContent).toContain("Result");
+  expect(transcript.textContent).not.toContain("Private");
+  expect(transcript.textContent).not.toContain("thinking fragments");
+  expect(screen.getByText("Context: 42 / 65,536 tokens (0%)")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Message"), {
+    target: { value: "Next question" },
+  });
+  fireEvent.click(screen.getByText("Send"));
+  await waitFor(() => expect(screen.getByText("Next answer")).toBeTruthy());
+  expect(
+    Array.from(transcript.children)
+      .slice(-3)
+      .map((el) => el.textContent?.trim()),
+  ).toEqual([
+    "YouNext question",
+    "Working on your request…",
+    "AssistantNext answer",
+  ]);
+  fireEvent.click(screen.getByText("New chat"));
+  expect(transcript.querySelectorAll("article, .activity")).toHaveLength(0);
+});
+
+it("retains partial responses and places stream errors after them", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ model: DEFAULT_MODEL, contextCapacity: 65536 }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ message: { content: "Partial response" } }) + "\n",
+        ),
+      ),
+  );
+  const { container } = render(<App />);
+  await waitFor(() => expect(screen.getByText(DEFAULT_MODEL)).toBeTruthy());
+  fireEvent.change(screen.getByLabelText("Message"), {
+    target: { value: "Help" },
+  });
+  fireEvent.click(screen.getByText("Send"));
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Stream interrupted",
+    ),
+  );
+  const entries = container.querySelector(".transcript")!.children;
+  expect(entries[2].textContent).toContain("Partial response");
+  expect(entries[3].textContent).toContain("Stream interrupted");
 });

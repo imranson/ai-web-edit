@@ -22,7 +22,8 @@ import {
   frameSource,
   importSource,
 } from "./files";
-import { runAgent, type Event } from "./agent";
+import { runAgent } from "./agent";
+import { appendActivity, activityStatus, type ChatEntry } from "./activity";
 import type { Message, ToolCall } from "./protocol";
 export default function App() {
   const [storedDocs] = useState(() => loadDocs(localStorage));
@@ -63,10 +64,9 @@ export default function App() {
   const [capacity, setCapacity] = useState<number | null>(null);
   const [capacityError, setCapacityError] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
-  const [events, setEvents] = useState<Event[]>([]);
+  const [timeline, setTimeline] = useState<ChatEntry[]>([]);
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
-  const [draft, setDraft] = useState("");
   const [usage, setUsage] = useState<number | null>(null);
   const controller = useRef<AbortController | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -191,8 +191,7 @@ export default function App() {
   }, [id, frameVersion]);
   function resetChat() {
     setMessages([]);
-    setEvents([]);
-    setDraft("");
+    setTimeline([]);
     setUsage(null);
   }
   function select(next: string) {
@@ -303,8 +302,8 @@ export default function App() {
     if (!prompt.trim() || !active || busy || !model) return;
     const initial = [...messages, { role: "user" as const, content: prompt }];
     setMessages(initial);
+    setTimeline((entries) => [...entries, { kind: "user", content: prompt }]);
     setPrompt("");
-    setDraft("");
     setBusy(true);
     setError("");
     const abort = new AbortController();
@@ -323,11 +322,9 @@ export default function App() {
         execute: (c) => execute(c, docId),
         onMessages: (ms) => {
           setMessages(ms);
-          setDraft("");
         },
         event: (event) => {
-          setEvents((es) => [...es, event]);
-          if (event.kind === "text") setDraft((s) => s + event.content);
+          setTimeline((entries) => appendActivity(entries, event));
           if (event.kind === "usage") {
             const u = JSON.parse(event.content);
             if (typeof u.input === "number")
@@ -336,12 +333,13 @@ export default function App() {
         },
       });
       setMessages(result);
-      setDraft("");
     } catch (e) {
-      setError(
-        abort.signal.aborted
-          ? "Stopped. Completed edits are retained."
-          : (e as Error).message,
+      const message = abort.signal.aborted
+        ? "Stopped. Completed edits are retained."
+        : (e as Error).message;
+      setError(message);
+      setTimeline((entries) =>
+        appendActivity(entries, { kind: "error", content: message }),
       );
     } finally {
       setBusy(false);
@@ -691,7 +689,7 @@ export default function App() {
             </small>
           </div>
           <div className="transcript" aria-live="polite">
-            {!messages.length && (
+            {!timeline.length && (
               <div className="chat-welcome">
                 <span className="welcome-mark" aria-hidden="true">
                   ✦
@@ -707,42 +705,54 @@ export default function App() {
                 </small>
               </div>
             )}
-            {messages
-              .filter((m) => m.role !== "tool")
-              .map((m, i) => (
+            {timeline.map((entry, i) =>
+              entry.kind === "activity" ? (
+                <div className="activity" key={i}>
+                  {entry.call ? (
+                    <details>
+                      <summary>
+                        {entry.content}
+                        {activityStatus(entry, busy)}
+                      </summary>
+                      <div className="event">
+                        <b>Arguments</b>
+                        <pre>
+                          {JSON.stringify(
+                            entry.call.function.arguments,
+                            null,
+                            2,
+                          )}
+                        </pre>
+                        {entry.result !== undefined && (
+                          <>
+                            <b>Result</b>
+                            <pre>
+                              {JSON.stringify(
+                                JSON.parse(entry.result),
+                                null,
+                                2,
+                              )}
+                            </pre>
+                          </>
+                        )}
+                      </div>
+                    </details>
+                  ) : (
+                    <p>{entry.content}</p>
+                  )}
+                </div>
+              ) : (
                 <article key={i}>
-                  <b>{m.role === "user" ? "You" : "Assistant"}</b>
+                  <b>{entry.kind === "user" ? "You" : "Assistant"}</b>
                   <div
                     dangerouslySetInnerHTML={{
                       __html: DOMPurify.sanitize(
-                        marked.parse(m.content, { async: false }),
+                        marked.parse(entry.content, { async: false }),
                       ),
                     }}
                   />
                 </article>
-              ))}
-            {draft && (
-              <article>
-                <b>Assistant {busy && "· streaming"}</b>
-                <div
-                  dangerouslySetInnerHTML={{
-                    __html: DOMPurify.sanitize(
-                      marked.parse(draft, { async: false }),
-                    ),
-                  }}
-                />
-              </article>
-            )}
-            {events.length > 0 && (
-              <details>
-                <summary>Activity · {events.length} events</summary>
-                {events.map((ev, i) => (
-                  <div className="event" key={i}>
-                    <b>{ev.kind}</b>
-                    <pre>{ev.content}</pre>
-                  </div>
-                ))}
-              </details>
+              ),
             )}
           </div>
           <form onSubmit={send}>
