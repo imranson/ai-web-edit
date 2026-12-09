@@ -64,6 +64,9 @@ header {
 header strong {
   font-size: 20px;
 }
+header button {
+  color: #202830;
+}
 header .muted {
   color: #c5d4e3;
 }
