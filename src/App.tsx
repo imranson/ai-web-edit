@@ -378,14 +378,23 @@ export default function App() {
       </header>
       <main>
         <aside id="document-library" className="library" hidden={!sidebarOpen}>
-          <button disabled={busy} onClick={add}>
+          <div className="panel-heading">
+            Documents <span>{docs.length}</span>
+          </div>
+          <button
+            className="primary new-document"
+            disabled={busy}
+            onClick={add}
+          >
             + New document
           </button>
-          <nav>
+          <nav aria-label="Documents">
             {docs.map((d) => (
               <button
                 disabled={busy}
                 className={d.id === id ? "selected" : ""}
+                aria-current={d.id === id ? "page" : undefined}
+                title={d.title}
                 key={d.id}
                 onClick={() => select(d.id)}
               >
@@ -394,99 +403,146 @@ export default function App() {
             ))}
           </nav>
           <span className="spacer" />
-          <button disabled={busy || !active} onClick={() => remove()}>
+          <button
+            className="destructive"
+            disabled={busy || !active}
+            onClick={() => remove()}
+          >
             Delete document
           </button>
-          <button disabled={busy || !docs.length} onClick={() => remove(true)}>
+          <button
+            className="destructive"
+            disabled={busy || !docs.length}
+            onClick={() => remove(true)}
+          >
             Clear all files
           </button>
         </aside>
         <section className="workspace">
-          <div className="toolbar">
-            {active && (
-              <input
-                aria-label="Document title"
-                value={active.title}
-                onChange={(e) => update({ ...active, title: e.target.value })}
-              />
-            )}
-            <span className="spacer" />
-            <button disabled={!active || !dirty} onClick={save}>
-              Save
-            </button>
-            {active && (
-              <span role="status">{dirty ? "Unsaved changes" : "Saved"}</span>
-            )}
-            <label>
-              Saved revisions{" "}
-              <select
-                aria-label="Saved revisions"
-                value={selectedRevision ?? ""}
-                disabled={busy || !saved}
-                onChange={(e) =>
-                  saved &&
-                  setRevisionChoice({
-                    id: saved.id,
-                    revision: Number(e.target.value),
-                  })
-                }
-              >
-                {saved ? (
-                  Array.from({ length: saved.history.length + 1 }, (_, i) => (
-                    <option key={saved.revision - i} value={saved.revision - i}>
-                      Revision {saved.revision - i}
-                      {i === 0 ? " (latest)" : ""}
-                    </option>
-                  ))
-                ) : (
-                  <option value="">No saved revisions</option>
+          <div className="document-toolbar">
+            <div className="document-heading">
+              {active && (
+                <label className="document-title">
+                  <span>Document name</span>
+                  <input
+                    aria-label="Document title"
+                    value={active.title}
+                    onChange={(e) =>
+                      update({ ...active, title: e.target.value })
+                    }
+                  />
+                </label>
+              )}
+              <div className="save-controls">
+                {active && (
+                  <span
+                    className={`save-status ${dirty ? "unsaved" : "saved"}`}
+                    role="status"
+                  >
+                    {dirty ? "Unsaved changes" : "Saved"}
+                  </span>
                 )}
-              </select>
-            </label>
-            <button
-              disabled={busy || !saved}
-              title="Load as a draft; Save keeps it as a new revision."
-              onClick={() => {
-                if (!active || !saved || selectedRevision === undefined) return;
-                if (
-                  dirty &&
-                  !confirm(
-                    "Discard unsaved changes and load the selected revision?",
-                  )
-                )
-                  return;
-                try {
-                  const restored = loadRevision(saved, selectedRevision);
-                  update({ ...restored, version: active.version + 1 });
-                  syncFrame();
-                  setError("");
-                } catch (e) {
-                  setError((e as Error).message);
-                }
-              }}
-            >
-              Load revision
-            </button>
-            <button disabled={!active} onClick={print}>
-              PDF / Print
-            </button>
-            <button
-              disabled={!active}
-              onClick={() =>
-                active &&
-                exportSource(active)
-                  .then((b) => download(b, `${active.title}.zip`))
-                  .catch((e) => setError(e.message))
-              }
-            >
-              Export source
-            </button>
-            <button
-              disabled={busy}
-              onClick={() => importInput.current?.click()}
-            >
-              Import source
-            </button>
+                <button
+                  className="primary"
+                  disabled={!active || !dirty}
+                  onClick={save}
+                  title="Save document (⌘/Ctrl+S)"
+                >
+                  Save
+                </button>
+              </div>
+            </div>
+            <div className="document-actions">
+              <div
+                className="revision-controls"
+                role="group"
+                aria-label="Document history"
+              >
+                <label>
+                  <span className="visually-hidden">Saved revisions</span>
+                  <select
+                    aria-label="Saved revisions"
+                    value={selectedRevision ?? ""}
+                    disabled={busy || !saved}
+                    onChange={(e) =>
+                      saved &&
+                      setRevisionChoice({
+                        id: saved.id,
+                        revision: Number(e.target.value),
+                      })
+                    }
+                  >
+                    {saved ? (
+                      Array.from(
+                        { length: saved.history.length + 1 },
+                        (_, i) => (
+                          <option
+                            key={saved.revision - i}
+                            value={saved.revision - i}
+                          >
+                            Revision {saved.revision - i}
+                            {i === 0 ? " (latest)" : ""}
+                          </option>
+                        ),
+                      )
+                    ) : (
+                      <option value="">No saved revisions</option>
+                    )}
+                  </select>
+                </label>
+                <button
+                  disabled={busy || !saved}
+                  title="Load as a draft; Save keeps it as a new revision."
+                  onClick={() => {
+                    if (!active || !saved || selectedRevision === undefined)
+                      return;
+                    if (
+                      dirty &&
+                      !confirm(
+                        "Discard unsaved changes and load the selected revision?",
+                      )
+                    )
+                      return;
+                    try {
+                      const restored = loadRevision(saved, selectedRevision);
+                      update({ ...restored, version: active.version + 1 });
+                      syncFrame();
+                      setError("");
+                    } catch (e) {
+                      setError((e as Error).message);
+                    }
+                  }}
+                >
+                  Load revision
+                </button>
+              </div>
+              <div
+                className="file-controls"
+                role="group"
+                aria-label="Document files"
+              >
+                <button disabled={!active} onClick={print}>
+                  PDF / Print
+                </button>
+                <button
+                  disabled={!active}
+                  onClick={() =>
+                    active &&
+                    exportSource(active)
+                      .then((b) => download(b, `${active.title}.zip`))
+                      .catch((e) => setError(e.message))
+                  }
+                >
+                  Export source
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() => importInput.current?.click()}
+                >
+                  Import source
+                </button>
+              </div>
+            </div>
             <input
               hidden
               type="file"
@@ -516,41 +572,48 @@ export default function App() {
           </div>
           {active ? (
             <>
-              <div className="formatbar">
-                {[
-                  "bold",
-                  "italic",
-                  "insertUnorderedList",
-                  "insertOrderedList",
-                ].map((cmd) => (
-                  <button
-                    key={cmd}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => {
-                      const doc = frame.current?.contentDocument;
-                      doc?.execCommand(cmd);
-                      if (doc?.body) {
-                        update(
-                          change(activeRef.current!, {
-                            html: clean(doc.body.innerHTML),
-                            css: activeRef.current!.css,
-                          }),
-                        );
+              <div
+                className="formatbar"
+                role="group"
+                aria-label="Text formatting"
+              >
+                <div className="format-controls">
+                  {[
+                    "bold",
+                    "italic",
+                    "insertUnorderedList",
+                    "insertOrderedList",
+                  ].map((cmd) => (
+                    <button
+                      key={cmd}
+                      className={`format-${cmd}`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        const doc = frame.current?.contentDocument;
+                        doc?.execCommand(cmd);
+                        if (doc?.body) {
+                          update(
+                            change(activeRef.current!, {
+                              html: clean(doc.body.innerHTML),
+                              css: activeRef.current!.css,
+                            }),
+                          );
+                        }
+                      }}
+                    >
+                      {
+                        (
+                          {
+                            bold: "Bold",
+                            italic: "Italic",
+                            insertUnorderedList: "Bullets",
+                            insertOrderedList: "Numbered list",
+                          } as any
+                        )[cmd]
                       }
-                    }}
-                  >
-                    {
-                      (
-                        {
-                          bold: "Bold",
-                          italic: "Italic",
-                          insertUnorderedList: "Bullets",
-                          insertOrderedList: "Numbered list",
-                        } as any
-                      )[cmd]
-                    }
-                  </button>
-                ))}
+                    </button>
+                  ))}
+                </div>
                 <span className="spacer" />
                 <small>
                   Revision {active.revision} ·{" "}
@@ -579,7 +642,9 @@ export default function App() {
         </section>
         <section id="assistant-chat" className="chat" hidden={!chatOpen}>
           <div className="toolbar">
-            <strong>Assistant</strong>
+            <strong className="assistant-heading">
+              <span aria-hidden="true">✦</span> Assistant
+            </strong>
             <span className="spacer" />
             <button disabled={busy} onClick={resetChat}>
               New chat
@@ -610,11 +675,20 @@ export default function App() {
           </div>
           <div className="transcript" aria-live="polite">
             {!messages.length && (
-              <p className="muted">
-                Ask for a draft, a revision, research, or help with any writing
-                task. You can keep editing while the assistant works. Requested
-                content is sent to Ollama Cloud; chat stays in memory.
-              </p>
+              <div className="chat-welcome">
+                <span className="welcome-mark" aria-hidden="true">
+                  ✦
+                </span>
+                <h2>A little help with your next idea.</h2>
+                <p>
+                  Ask for a draft, refine a passage, or research something new.
+                  You can keep editing while the assistant works.
+                </p>
+                <small>
+                  Requested content is sent to Ollama Cloud. Chat stays in
+                  memory.
+                </small>
+              </div>
             )}
             {messages
               .filter((m) => m.role !== "tool")
@@ -679,6 +753,7 @@ export default function App() {
                 </button>
               ) : (
                 <button
+                  className="primary"
                   disabled={!active || !prompt.trim() || !model}
                   type="submit"
                 >
