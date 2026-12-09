@@ -22,7 +22,13 @@ beforeEach(() => {
       ),
   );
 });
-import { STORAGE_KEY } from "../src/documents";
+import {
+  createDoc,
+  loadDocs,
+  saveDoc,
+  STORAGE_KEY,
+  undo,
+} from "../src/documents";
 import { clean, frameSource, exportSource, importSource } from "../src/files";
 import JSZip from "jszip";
 afterEach(() => {
@@ -37,10 +43,12 @@ it("creates and renames multiple browser documents and deletes files", async () 
   fireEvent.change(screen.getByLabelText("Document title"), {
     target: { value: "First" },
   });
+  fireEvent.click(screen.getByText("Save"));
   fireEvent.click(screen.getByText("+ New document"));
   fireEvent.change(screen.getByLabelText("Document title"), {
     target: { value: "Second" },
   });
+  fireEvent.click(screen.getByText("Save"));
   expect(
     JSON.parse(localStorage.getItem(STORAGE_KEY)!).map((d: any) => d.title),
   ).toEqual(["First", "Second"]);
@@ -67,20 +75,68 @@ it("uses editable sandboxed document and invokes PDF browser print", async () =>
   fireEvent.click(screen.getByText("PDF / Print"));
   expect(spy).toHaveBeenCalled();
 });
-it("supports visual edits while agent is active and undo", async () => {
-  const { container } = render(<App />);
+it("keeps typing as a draft and saves one diff manually across reload", async () => {
+  const { container, unmount } = render(<App />);
+  fireEvent.click(screen.getByText("Save"));
+  const original = localStorage.getItem(STORAGE_KEY)!;
   const frame = container.querySelector("iframe")!;
   fireEvent.load(frame);
   const body = frame.contentDocument!.body;
-  body.innerHTML = "<p>Human typing</p>";
-  fireEvent.input(body);
-  expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)[0].html).toBe(
-    "<p>Human typing</p>",
+  for (const html of ["<p>H</p>", "<p>Human</p>", "<p>Human typing</p>"]) {
+    body.innerHTML = html;
+    fireEvent.input(body);
+  }
+  expect(localStorage.getItem(STORAGE_KEY)).toBe(original);
+  expect(screen.getByText("Unsaved changes")).toBeTruthy();
+  expect(screen.getByText(/Revision 0/, { selector: "small" })).toBeTruthy();
+  fireEvent.click(screen.getByText("Save"));
+  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY)!)[0];
+  expect(saved.html).toBe("<p>Human typing</p>");
+  expect(saved.revision).toBe(1);
+  expect(saved.history).toHaveLength(1);
+  expect(saved.history[0].html).toHaveProperty("insert");
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled,
+  ).toBe(true);
+  unmount();
+  render(<App />);
+  expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)[0]).toEqual(saved);
+  expect(screen.getByRole("status").textContent).toBe("Saved");
+  expect(
+    screen.getByTitle<HTMLIFrameElement>("Editable document").srcdoc,
+  ).toContain(saved.html);
+});
+it("saves only the active document and preserves other drafts on switching", () => {
+  render(<App />);
+  fireEvent.change(screen.getByLabelText("Document title"), {
+    target: { value: "First draft" },
+  });
+  fireEvent.click(screen.getByText("+ New document"));
+  fireEvent.change(screen.getByLabelText("Document title"), {
+    target: { value: "Second saved" },
+  });
+  fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+  expect(
+    JSON.parse(localStorage.getItem(STORAGE_KEY)!).map((d: any) => d.title),
+  ).toEqual(["Second saved"]);
+  fireEvent.click(screen.getByRole("button", { name: "First draft" }));
+  expect(screen.getByLabelText<HTMLInputElement>("Document title").value).toBe(
+    "First draft",
   );
-  fireEvent.click(screen.getByText("Undo"));
-  expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)[0].html).toContain(
-    "Untitled",
-  );
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(true);
+  fireEvent.click(screen.getByText("Save"));
+  expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toHaveLength(2);
+});
+it("keeps unsaved changes when browser storage fails", () => {
+  render(<App />);
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw Error("quota");
+  });
+  fireEvent.click(screen.getByText("Save"));
+  expect(screen.getByText("Unsaved changes")).toBeTruthy();
+  expect(screen.getByText(/Browser storage is full/)).toBeTruthy();
 });
 it("renders streamed Markdown, context usage, activity and new chat", async () => {
   vi.stubGlobal(
@@ -198,4 +254,226 @@ it("shows usage without inventing a capacity when metadata is unavailable", asyn
     ).toBeTruthy(),
   );
   expect(screen.queryByRole("progressbar")).toBeNull();
+});
+
+it.each([
+  "success",
+  "before failure",
+  "after failure",
+  "stale",
+  "unchanged",
+] as const)("checkpoints assistant edits: %s", async (scenario) => {
+  const initial = { ...createDoc(), html: "<p>Original</p>" };
+  localStorage.setItem(STORAGE_KEY, JSON.stringify([initial]));
+  const writes: any[] = [];
+  const setItem = Storage.prototype.setItem;
+  let attempts = 0;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key,
+    value,
+  ) {
+    attempts++;
+    if (
+      (scenario === "before failure" && attempts === 1) ||
+      (scenario === "after failure" && attempts === 2)
+    )
+      throw Error("quota");
+    writes.push(JSON.parse(value)[0]);
+    setItem.call(this, key, value);
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ model: DEFAULT_MODEL, contextCapacity: 65536 }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            message: {
+              tool_calls: [
+                {
+                  function: {
+                    name: "edit_doc",
+                    arguments: {
+                      source: "html",
+                      revision: scenario === "stale" ? 0 : 1,
+                      oldLines: "1 <p>Human draft</p>",
+                      newLines:
+                        scenario === "unchanged"
+                          ? "1 <p>Human draft</p>"
+                          : "1 <p>Assistant edit</p>",
+                    },
+                  },
+                },
+              ],
+            },
+            done: true,
+          }) + "\n",
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ message: { content: "Finished" }, done: true }) +
+            "\n",
+        ),
+      ),
+  );
+  const { container } = render(<App />);
+  await waitFor(() => expect(screen.getByText(DEFAULT_MODEL)).toBeTruthy());
+  const frame = container.querySelector("iframe")!;
+  fireEvent.load(frame);
+  frame.contentDocument!.body.innerHTML = "<p>Human draft</p>";
+  fireEvent.input(frame.contentDocument!.body);
+  expect(writes).toHaveLength(0);
+  fireEvent.change(screen.getByLabelText("Message"), {
+    target: { value: "Edit this" },
+  });
+  fireEvent.click(screen.getByText("Send"));
+  await waitFor(() =>
+    expect(screen.getByText("Finished", { selector: "p" })).toBeTruthy(),
+  );
+  if (scenario === "success") {
+    expect(writes.map((d) => d.html)).toEqual([
+      "<p>Human draft</p>",
+      "<p>Assistant edit</p>",
+    ]);
+    expect(writes.map((d) => d.revision)).toEqual([1, 2]);
+    const [saved] = loadDocs(localStorage);
+    expect(undo(saved).html).toBe("<p>Human draft</p>");
+    expect(undo(undo(saved)).html).toBe(initial.html);
+    expect(screen.getByRole("status").textContent).toBe("Saved");
+  } else if (scenario === "unchanged") {
+    expect(writes).toHaveLength(2);
+    expect(writes.map((d) => d.revision)).toEqual([1, 1]);
+    expect(writes[1].history).toHaveLength(1);
+  } else if (scenario === "after failure") {
+    expect(writes.map((d) => d.html)).toEqual(["<p>Human draft</p>"]);
+    expect(frame.srcdoc).toContain("Assistant edit");
+    expect(screen.getByRole("status").textContent).toBe("Unsaved changes");
+    fireEvent.click(screen.getByText("Save"));
+    const [saved] = loadDocs(localStorage);
+    expect(saved.html).toBe("<p>Assistant edit</p>");
+    expect(saved.revision).toBe(2);
+    expect(undo(saved).html).toBe("<p>Human draft</p>");
+  } else {
+    expect(writes).toHaveLength(0);
+    expect(frame.contentDocument!.body.innerHTML).toBe("<p>Human draft</p>");
+    expect(loadDocs(localStorage)[0].html).toBe(initial.html);
+    expect(screen.getByRole("status").textContent).toBe("Unsaved changes");
+  }
+});
+
+function seedRevisions() {
+  const first = {
+    ...createDoc(),
+    title: "First",
+    html: "<p>First</p>",
+    css: "p { color: red }",
+  };
+  const second = saveDoc(
+    {
+      ...first,
+      title: "Second",
+      html: "<p>Second</p>",
+      css: "p { color: blue }",
+      version: 1,
+    },
+    first,
+  );
+  const third = saveDoc(
+    {
+      ...second,
+      title: "Third",
+      html: "<p>Third</p>",
+      css: "p { color: green }",
+      version: 2,
+    },
+    second,
+  );
+  localStorage.setItem(STORAGE_KEY, JSON.stringify([third]));
+  return { first, second, third };
+}
+it("preserves saved revision history without showing an Undo button", () => {
+  const { third } = seedRevisions();
+  render(<App />);
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  expect(screen.getByLabelText<HTMLInputElement>("Document title").value).toBe(
+    "Third",
+  );
+  expect(loadDocs(localStorage)[0]).toEqual(third);
+});
+
+it("loads and saves older revisions while retaining newer versions across reload", () => {
+  const { third } = seedRevisions();
+  const { unmount } = render(<App />);
+  fireEvent.change(screen.getByLabelText("Saved revisions"), {
+    target: { value: "0" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Load revision" }));
+  expect(screen.getByLabelText<HTMLInputElement>("Document title").value).toBe(
+    "First",
+  );
+  const source =
+    screen.getByTitle<HTMLIFrameElement>("Editable document").srcdoc;
+  expect(source).toContain("<p>First</p>");
+  expect(source).toContain("color: red");
+  expect(loadDocs(localStorage)[0]).toEqual(third);
+  expect(screen.getByRole("status").textContent).toBe("Unsaved changes");
+  fireEvent.click(screen.getByText("Save"));
+  const [saved] = loadDocs(localStorage);
+  expect(saved.revision).toBe(3);
+  expect(saved.history).toHaveLength(3);
+  expect(saved.version).toBeGreaterThan(third.version);
+  unmount();
+  render(<App />);
+  fireEvent.change(screen.getByLabelText("Saved revisions"), {
+    target: { value: "2" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Load revision" }));
+  expect(screen.getByLabelText<HTMLInputElement>("Document title").value).toBe(
+    "Third",
+  );
+  expect(
+    screen.getByTitle<HTMLIFrameElement>("Editable document").srcdoc,
+  ).toContain("color: green");
+  expect(loadDocs(localStorage)[0].title).toBe("First");
+});
+it("confirms before replacing a draft and can return to the latest saved revision", () => {
+  seedRevisions();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  render(<App />);
+  fireEvent.change(screen.getByLabelText("Document title"), {
+    target: { value: "Pending draft" },
+  });
+  fireEvent.change(screen.getByLabelText("Saved revisions"), {
+    target: { value: "0" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Load revision" }));
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(screen.getByLabelText<HTMLInputElement>("Document title").value).toBe(
+    "Pending draft",
+  );
+  confirm.mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: "Load revision" }));
+  expect(screen.getByLabelText<HTMLInputElement>("Document title").value).toBe(
+    "First",
+  );
+  fireEvent.change(screen.getByLabelText("Saved revisions"), {
+    target: { value: "2" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Load revision" }));
+  expect(screen.getByLabelText<HTMLInputElement>("Document title").value).toBe(
+    "Third",
+  );
+  expect(screen.getByRole("status").textContent).toBe("Saved");
+  fireEvent.click(screen.getByText("+ New document"));
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "Load revision" })
+      .disabled,
+  ).toBe(true);
 });

@@ -7,6 +7,8 @@ import {
   findDoc,
   editDoc,
   loadDocs,
+  loadRevision,
+  saveDoc,
 } from "../src/documents";
 describe("document tools and history", () => {
   it("reads bounded inclusive numbered ranges", () => {
@@ -26,8 +28,12 @@ describe("document tools and history", () => {
     const d = { ...createDoc(), html: "a\nb\nc" };
     const next = editDoc(d, "html", 0, "2 b", "2 B\n3 extra");
     expect(next.html).toBe("a\nB\nextra\nc");
-    expect(undo(next).html).toBe(d.html);
-    expect(undo(next).revision).toBe(2);
+    expect(next.revision).toBe(0);
+    expect(next.history).toEqual([]);
+    const saved = saveDoc(next, d);
+    expect(saved.revision).toBe(1);
+    expect(undo(saved).html).toBe(d.html);
+    expect(undo(saved).version).toBe(2);
   });
   it("rejects stale revisions, mismatches and missing or nonconsecutive numbers", () => {
     const d = { ...createDoc(), html: "a\nb" };
@@ -48,7 +54,7 @@ describe("document tools and history", () => {
     expect(editDoc(d, "html", 0, "1 a", "").html).toBe("b");
     expect(editDoc({ ...d, css: "a" }, "css", 0, "1 a", "1 b").css).toBe("b");
     for (let i = 0; i < 110; i++)
-      d = change(d, { html: String(i), css: d.css });
+      d = saveDoc(change(d, { html: String(i), css: d.css }), d);
     expect(d.history).toHaveLength(100);
     expect(change(d, d)).toBe(d);
   });
@@ -71,4 +77,98 @@ describe("document tools and history", () => {
     expect(loadDocs({ getItem: () => "{bad" })).toEqual([]);
     expect(loadDocs({ getItem: () => JSON.stringify([{}]) })).toEqual([]);
   });
+});
+
+it("saves one diff for a batch, including CSS and title, and skips unchanged saves", () => {
+  const initial = {
+    ...createDoc(),
+    html: "<p>Original</p>",
+    css: "p { color: red }",
+  };
+  let draft = change(initial, { ...initial, html: "<p>O</p>" });
+  draft = change(draft, { ...draft, html: "<p>Updated</p>" });
+  draft = {
+    ...change(draft, { ...draft, css: "p { color: blue }" }),
+    title: "Renamed",
+  };
+  expect(draft.history).toEqual([]);
+  const saved = saveDoc(draft, initial);
+  expect(saved.revision).toBe(1);
+  expect(saved.history).toHaveLength(1);
+  expect(saved.history[0].css).toEqual({
+    start: 11,
+    remove: "blue",
+    insert: "red",
+  });
+  expect(saved.history[0]).not.toHaveProperty("html.html");
+  expect(undo(saved)).toMatchObject({
+    html: initial.html,
+    css: initial.css,
+    title: initial.title,
+  });
+  expect(saveDoc(saved, saved)).toBe(saved);
+  expect(loadDocs({ getItem: () => JSON.stringify([saved]) })).toEqual([saved]);
+});
+it("rejects stale agent edits even before a manual save", () => {
+  const d = createDoc();
+  const draft = change(d, { ...d, css: "new CSS" });
+  expect(draft.revision).toBe(0);
+  expect(() =>
+    editDoc(draft, "html", 0, "1 " + d.html.split("\n")[0], "1 replacement"),
+  ).toThrow("Document changed");
+});
+it("migrates legacy snapshots to reversible diffs and ignores invalid records", () => {
+  const d = {
+    ...createDoc(),
+    html: "latest",
+    revision: 2,
+    history: [
+      { html: "first", css: "one" },
+      { html: "second", css: "two" },
+    ],
+  };
+  const [loaded] = loadDocs({ getItem: () => JSON.stringify([null, d]) });
+  expect(loaded.history).toHaveLength(2);
+  expect(undo(loaded).html).toBe("second");
+  expect(undo(undo(loaded))).toMatchObject({ html: "first", css: "one" });
+});
+
+it("saves restored revisions and branches without adding an inverse undo", () => {
+  const first = { ...createDoc(), html: "first" };
+  const second = saveDoc(change(first, { ...first, html: "second" }), first);
+  const third = saveDoc(change(second, { ...second, html: "third" }), second);
+  const restored = undo(third);
+  const saved = saveDoc(restored, third);
+  expect(saved.revision).toBe(third.revision + 1);
+  expect(saved.history).toHaveLength(1);
+  expect(undo(saved).html).toBe("first");
+  const branch = saveDoc(
+    change(restored, { ...restored, html: "branch" }),
+    third,
+  );
+  expect(undo(branch).html).toBe("second");
+  expect(undo(undo(branch)).html).toBe("first");
+  expect(branch.version).toBeGreaterThan(third.version);
+});
+
+it("loads historical content without truncating saved diffs and validates retained ranges", () => {
+  const initial = { ...createDoc(), html: "first" };
+  const second = saveDoc(
+    change(initial, { ...initial, html: "second" }),
+    initial,
+  );
+  const latest = saveDoc(change(second, { ...second, html: "latest" }), second);
+  const restored = loadRevision(latest, 0);
+  expect(restored.html).toBe("first");
+  expect(restored.history).toEqual(latest.history);
+  const saved = saveDoc(restored, latest);
+  expect(saved.revision).toBe(3);
+  expect(loadRevision(saved, 2).html).toBe("latest");
+  expect(loadRevision(saved, 1).html).toBe("second");
+  expect(() => loadRevision(latest, -1)).toThrow("unavailable");
+  expect(() => loadRevision(latest, 3)).toThrow("unavailable");
+  expect(() => loadRevision(latest, 0.5)).toThrow("unavailable");
+  expect(() =>
+    loadRevision({ ...latest, history: latest.history.slice(-1) }, 0),
+  ).toThrow("unavailable");
 });

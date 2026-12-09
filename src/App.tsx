@@ -7,9 +7,11 @@ import {
   editDoc,
   findDoc,
   loadDocs,
+  loadRevision,
   readDoc,
+  sameContent,
+  saveDoc,
   STORAGE_KEY,
-  undo,
   type Doc,
   type Source,
 } from "./documents";
@@ -23,16 +25,37 @@ import {
 import { runAgent, type Event } from "./agent";
 import type { Message, ToolCall } from "./protocol";
 export default function App() {
-  const [docs, setDocs] = useState<Doc[]>(() => {
-    const d = loadDocs(localStorage);
-    return d.length ? d : [createDoc()];
-  });
+  const [storedDocs] = useState(() => loadDocs(localStorage));
+  const [docs, setDocs] = useState<Doc[]>(() =>
+    storedDocs.length ? storedDocs : [createDoc()],
+  );
+  const savedDocs = useRef(storedDocs);
+  const baselines = useRef(new Map(docs.map((d) => [d.id, d])));
   const docsRef = useRef(docs);
   docsRef.current = docs;
   const [id, setId] = useState(docs[0]?.id);
   const active = docs.find((d) => d.id === id);
+  const baseline = active && baselines.current.get(active.id);
+  const dirty =
+    !!active &&
+    (!savedDocs.current.some((d) => d.id === active.id) ||
+      !baseline ||
+      !sameContent(active, baseline) ||
+      active.history.length !== baseline.history.length);
   const activeRef = useRef(active);
   activeRef.current = active;
+  const [revisionChoice, setRevisionChoice] = useState<{
+    id: string;
+    revision: number;
+  } | null>(null);
+  const saved = active && savedDocs.current.find((d) => d.id === active.id);
+  const selectedRevision =
+    saved &&
+    revisionChoice?.id === saved.id &&
+    revisionChoice.revision >= saved.revision - saved.history.length &&
+    revisionChoice.revision <= saved.revision
+      ? revisionChoice.revision
+      : saved?.revision;
   const [error, setError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [chatOpen, setChatOpen] = useState(true);
@@ -71,15 +94,65 @@ export default function App() {
     const t = setInterval(() => setClock(new Date()), 1000);
     return () => clearInterval(t);
   }, []);
-  useEffect(() => {
+  function persist(list: Doc[]) {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(docs));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+      savedDocs.current = list;
+      return true;
     } catch {
       setError(
         "Browser storage is full or unavailable. Export your documents before closing.",
       );
+      return false;
     }
-  }, [docs]);
+  }
+  function saveDocument(current: Doc) {
+    const previous = baselines.current.get(current.id)!;
+    const next = saveDoc(current, previous);
+    const list = savedDocs.current.some((d) => d.id === current.id)
+      ? savedDocs.current.map((d) => (d.id === current.id ? next : d))
+      : [...savedDocs.current, next];
+    if (persist(list)) {
+      baselines.current.set(next.id, next);
+      setRevisionChoice(null);
+      update(next);
+      setError("");
+      return next;
+    }
+  }
+  function save() {
+    if (activeRef.current) saveDocument(activeRef.current);
+  }
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        save();
+      }
+    };
+    const onUnload = (event: BeforeUnloadEvent) => {
+      if (
+        docsRef.current.some(
+          (d) =>
+            !savedDocs.current.some(
+              (saved) =>
+                saved.id === d.id &&
+                sameContent(saved, d) &&
+                saved.history.length === d.history.length,
+            ),
+        )
+      ) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("beforeunload", onUnload);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("beforeunload", onUnload);
+    };
+  });
   function update(next: Doc) {
     const list = docsRef.current.map((d) => (d.id === next.id ? next : d));
     docsRef.current = list;
@@ -95,6 +168,15 @@ export default function App() {
     const onLoad = () => {
       const body = el.contentDocument?.body;
       if (!body) return;
+      body.addEventListener("keydown", (event) => {
+        if (
+          (event.ctrlKey || event.metaKey) &&
+          event.key.toLowerCase() === "s"
+        ) {
+          event.preventDefault();
+          save();
+        }
+      });
       body.addEventListener("input", () => {
         const current = activeRef.current;
         if (current?.id !== active.id) return;
@@ -119,6 +201,7 @@ export default function App() {
   }
   function add() {
     const doc = createDoc();
+    baselines.current.set(doc.id, doc);
     const list = [...docsRef.current, doc];
     docsRef.current = list;
     setDocs(list);
@@ -133,6 +216,8 @@ export default function App() {
       )
     )
       return;
+    const saved = all ? [] : savedDocs.current.filter((d) => d.id !== id);
+    if (!persist(saved)) return;
     const list = all ? [] : docsRef.current.filter((d) => d.id !== id);
     docsRef.current = list;
     setDocs(list);
@@ -178,9 +263,23 @@ export default function App() {
           throw Error(
             "HTML contains unsupported active content; use document markup only",
           );
-        update(next);
+        const before = saveDocument(doc);
+        if (!before)
+          throw Error(
+            "Unable to save before assistant edit. No edit was applied.",
+          );
+        const edited = {
+          ...next,
+          revision: before.revision,
+          history: before.history,
+        };
+        update(edited);
         syncFrame();
-        return { revision: next.revision, changed: true };
+        if (!saveDocument(edited))
+          throw Error(
+            "Assistant edit applied but could not be saved. Changes remain unsaved; use Save to retry.",
+          );
+        return { revision: edited.version, changed: next !== doc };
       }
       case "math":
       case "web_search":
@@ -219,7 +318,7 @@ export default function App() {
         headers,
         document: () => {
           const d = docsRef.current.find((d) => d.id === docId)!;
-          return { title: d.title, revision: d.revision };
+          return { title: d.title, revision: d.version };
         },
         execute: (c) => execute(c, docId),
         onMessages: (ms) => {
@@ -241,7 +340,7 @@ export default function App() {
     } catch (e) {
       setError(
         abort.signal.aborted
-          ? "Stopped. Completed edits are retained and can be undone."
+          ? "Stopped. Completed edits are retained."
           : (e as Error).message,
       );
     } finally {
@@ -259,7 +358,7 @@ export default function App() {
     <div className="app">
       <header>
         <strong>Writer</strong>
-        <span className="muted">HTML + CSS · saved in this browser</span>
+        <span className="muted">HTML + CSS · manual saves in this browser</span>
         <span className="spacer" />
         <time>{clock.toLocaleString()}</time>
         <button
@@ -312,16 +411,61 @@ export default function App() {
               />
             )}
             <span className="spacer" />
+            <button disabled={!active || !dirty} onClick={save}>
+              Save
+            </button>
+            {active && (
+              <span role="status">{dirty ? "Unsaved changes" : "Saved"}</span>
+            )}
+            <label>
+              Saved revisions{" "}
+              <select
+                aria-label="Saved revisions"
+                value={selectedRevision ?? ""}
+                disabled={busy || !saved}
+                onChange={(e) =>
+                  saved &&
+                  setRevisionChoice({
+                    id: saved.id,
+                    revision: Number(e.target.value),
+                  })
+                }
+              >
+                {saved ? (
+                  Array.from({ length: saved.history.length + 1 }, (_, i) => (
+                    <option key={saved.revision - i} value={saved.revision - i}>
+                      Revision {saved.revision - i}
+                      {i === 0 ? " (latest)" : ""}
+                    </option>
+                  ))
+                ) : (
+                  <option value="">No saved revisions</option>
+                )}
+              </select>
+            </label>
             <button
-              disabled={!active?.history.length}
+              disabled={busy || !saved}
+              title="Load as a draft; Save keeps it as a new revision."
               onClick={() => {
-                if (active) {
-                  update(undo(active));
+                if (!active || !saved || selectedRevision === undefined) return;
+                if (
+                  dirty &&
+                  !confirm(
+                    "Discard unsaved changes and load the selected revision?",
+                  )
+                )
+                  return;
+                try {
+                  const restored = loadRevision(saved, selectedRevision);
+                  update({ ...restored, version: active.version + 1 });
                   syncFrame();
+                  setError("");
+                } catch (e) {
+                  setError((e as Error).message);
                 }
               }}
             >
-              Undo
+              Load revision
             </button>
             <button disabled={!active} onClick={print}>
               PDF / Print
@@ -359,7 +503,10 @@ export default function App() {
                     ...source,
                     title: file.name.replace(/\.zip$/i, ""),
                   };
-                  setDocs([...docsRef.current, doc]);
+                  baselines.current.set(doc.id, doc);
+                  const list = [...docsRef.current, doc];
+                  docsRef.current = list;
+                  setDocs(list);
                   select(doc.id);
                 } catch (e) {
                   setError((e as Error).message);

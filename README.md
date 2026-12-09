@@ -1,6 +1,6 @@
 # Writer
 
-General purpose TypeScript writing app for Ollama Cloud. React + Vite frontend, Express server; documents and their undo history live in the current browser's local storage. No server database or document account system is needed. Browser profiles isolate users; clearing browser storage removes their files. Chats are held in memory and reset on reload. Server credentials and the model are configured through environment variables. The UI explains which content is sent to Ollama.
+General purpose TypeScript writing app for Ollama Cloud. React + Vite frontend, Express server; documents and their revision history live in the current browser's local storage. No server database or document account system is needed. Browser profiles isolate users; clearing browser storage removes their files. Chats are held in memory and reset on reload. Server credentials and the model are configured through environment variables. The UI explains which content is sent to Ollama.
 
 ## Run
 
@@ -30,9 +30,9 @@ HTML uses `Cache-Control: no-cache` so every visit revalidates it. Content-hashe
 
 ## Editing and tools
 
-The visual document is a sandboxed editable iframe. HTML body markup and CSS are the source of truth. Typing and formatting save immediately; the agent can work at the same time. Undo reverses both user and agent source changes, retaining the latest 100 snapshots per document. Every undo increments the revision to invalidate pending edits. Undo remains available while the agent runs; use Stop before Undo if you want to halt further agent actions.
+The visual document is a sandboxed editable iframe. HTML body markup and CSS are the source of truth. Typing, formatting, title changes, and imports remain in memory until you click Save or press Ctrl/Cmd+S. Each valid assistant edit automatically saves pending changes before applying the edit, then saves the edited result using diffs. If the first save fails, the edit is blocked; if the final save fails, the edited draft remains available for a manual save. Switching documents preserves drafts; reloading discards unsaved changes after a browser warning. Saving commits one revision containing reverse diffs of the changed HTML, CSS, and title spans, retaining the latest 100 diffs per document. Unchanged saves create no revision, including assistant save checkpoints. Existing snapshot histories are migrated on load. Use Saved revisions and Load revision in the toolbar to load an earlier saved title, HTML, and CSS as a draft. Confirm before replacing unsaved changes. Save the loaded draft to create a new revision while retaining newer history (within the 100-diff limit); choose the latest revision to return to it. A separate working version invalidates pending assistant edits whenever source changes, including before saving.
 
-The agent is a simple streaming tool loop with a short system prompt. Each model request includes fresh UTC time, title, and revision, and the datetime tool can query time explicitly. Document contents are read on demand, not injected wholesale into every prompt. All model text, any returned thinking, requests, tool arguments, results, errors, and token usage are accessible in the activity log. This displays activity returned by the provider; it cannot show hidden provider internals. Stop aborts inference and pending network tools; completed edits remain undoable.
+The agent is a simple streaming tool loop with a short system prompt. Each model request includes fresh UTC time, title, and revision, and the datetime tool can query time explicitly. Document contents are read on demand, not injected wholesale into every prompt. All model text, any returned thinking, requests, tool arguments, results, errors, and token usage are accessible in the activity log. This displays activity returned by the provider; it cannot show hidden provider internals. Stop aborts inference and pending network tools; completed edits are retained.
 
 - `read_doc`: HTML or CSS, inclusive numbered line ranges, maximum 200 lines per call.
 - `find_doc`: safe RE2 regex search, supports i/m/s flags and patterns spanning lines, range, context (up to 10), and result limit (up to 100). RE2 intentionally excludes backreferences and lookbehind, preventing catastrophic backtracking.
@@ -57,7 +57,7 @@ The header has independent sidebar and chat toggles. Collapsing a panel preserve
 
 ## Files and PDF
 
-Export source downloads one ZIP containing `document.html` and `styles.css`. Import source accepts the same ZIP in one file selection and creates a document. External stylesheets and active HTML (scripts, forms, embeds, etc.) are excluded. CSS is preserved; imported source should contain body markup, with styles in `styles.css`. Images may use data or HTTPS URLs. Source export is a snapshot of the current HTML/CSS; undo history is kept in the browser rather than the source ZIP.
+Export source downloads one ZIP containing `document.html` and `styles.css`. Import source accepts the same ZIP in one file selection and creates a document. External stylesheets and active HTML (scripts, forms, embeds, etc.) are excluded. CSS is preserved; imported source should contain body markup, with styles in `styles.css`. Images may use data or HTTPS URLs. Source export is a snapshot of the current HTML/CSS; revision history is kept in the browser rather than the source ZIP.
 
 PDF / Print opens the browser print dialog for just the document; choose Save as PDF. Page rendering uses the source CSS, including print rules. Final pagination and available PDF destinations depend on the browser. There is no server PDF rendering service.
 

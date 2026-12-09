@@ -48,7 +48,7 @@ it("streams text/thinking, executes visible tools and continues with results", a
 it("preserves concurrent human changes by returning stale edit failures to the agent", async () => {
   let doc = { ...createDoc(), html: "<p>Original</p>" };
   const rev = doc.revision;
-  doc = { ...doc, html: "<p>Human</p>", revision: 1 };
+  doc = { ...doc, html: "<p>Human</p>", version: 1 };
   const fetcher = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(

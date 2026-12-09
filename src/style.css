@@ -15,6 +15,7 @@ body {
 }
 button,
 input,
+select,
 textarea {
   font: inherit;
 }
@@ -34,6 +35,7 @@ button:disabled {
   cursor: default;
 }
 input,
+select,
 textarea {
   border: 1px solid #c3cbd3;
   border-radius: 4px;
@@ -43,6 +45,7 @@ textarea {
 }
 button:focus-visible,
 input:focus,
+select:focus,
 textarea:focus {
   outline: 2px solid #3976bb;
   outline-offset: 1px;
