@@ -217,32 +217,19 @@ nav .selected {
 .document-heading {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 12px 20px;
-  padding: 18px 20px 14px;
+  gap: 8px;
+  padding: 7px 12px;
 }
 .document-title {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  flex: 1 1 220px;
-  min-width: min(220px, 100%);
-}
-.document-title > span {
-  color: var(--muted);
-  font-size: 10px;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  font-weight: 650;
+  flex: 1;
+  min-width: 0;
 }
 .document-title input {
   width: 100%;
-  min-height: 37px;
-  font-size: 19px;
+  min-height: 32px;
+  font-size: 15px;
   font-weight: 600;
-  letter-spacing: -0.4px;
-  padding: 4px 7px;
-  margin-left: -7px;
+  padding: 4px 6px;
   border-color: transparent;
   border-radius: 5px;
 }
@@ -253,11 +240,12 @@ nav .selected {
 .save-controls {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-left: auto;
+  gap: 8px;
+  flex-shrink: 0;
 }
 .save-controls button {
-  padding-inline: 18px;
+  min-height: 30px;
+  padding: 5px 12px;
 }
 .save-status {
   display: flex;
@@ -278,34 +266,70 @@ nav .selected {
 .save-status.unsaved::before {
   background: #bd913e;
 }
-.document-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-  padding: 10px 20px;
-  border-top: 1px solid #eef1ec;
+.document-menu-trigger {
+  anchor-name: --document-actions;
+  min-height: 30px;
+  width: 30px;
+  padding: 4px;
+  flex-shrink: 0;
+  border-color: transparent;
+  letter-spacing: 1px;
 }
-.revision-controls,
-.file-controls {
+.document-actions {
+  position: fixed;
+  inset: auto;
+  top: anchor(bottom);
+  right: anchor(right);
+  position-anchor: --document-actions;
+  margin: 6px 0 0;
+  width: min(300px, calc(100vw - 24px));
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+  color: inherit;
+  box-shadow: 0 8px 30px #28352f24;
+}
+.document-actions::backdrop {
+  background: transparent;
+}
+.action-heading {
+  width: 100%;
+  margin-bottom: 3px;
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.revision-controls {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
-  min-width: 0;
 }
 .revision-controls label {
   min-width: 0;
-  flex: 1 1 145px;
+  flex: 1;
 }
 .revision-controls select {
   width: 100%;
-  max-width: 210px;
   background: #f7f9f6;
 }
+.file-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
 .file-controls button {
-  background: transparent;
+  text-align: left;
+  border-color: transparent;
+}
+@supports not (top: anchor(bottom)) {
+  .document-actions {
+    inset: 100px 16px auto auto;
+  }
 }
 .toolbar,
 .formatbar {
@@ -319,18 +343,19 @@ nav .selected {
 }
 .formatbar {
   flex-shrink: 0;
-  padding: 7px 20px;
+  padding: 3px 12px;
   background: #f8faf7;
-  gap: 8px 12px;
+  gap: 6px;
+  flex-wrap: nowrap;
 }
 .format-controls {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+  gap: 2px;
 }
 .formatbar button {
-  min-height: 30px;
-  padding: 4px 9px;
+  min-height: 26px;
+  min-width: 28px;
+  padding: 3px 6px;
   background: transparent;
   border-color: transparent;
 }
@@ -571,28 +596,19 @@ summary {
   border: 0;
 }
 @container (max-width: 560px) {
-  .document-heading {
-    padding: 14px 16px 12px;
-    gap: 10px;
+  .save-status-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
-  .document-title {
-    flex-basis: 100%;
+  .save-status {
+    gap: 0;
   }
-  .save-controls {
-    width: 100%;
-    justify-content: space-between;
-  }
-  .document-actions {
-    padding: 10px 16px;
-  }
-  .revision-controls {
-    width: 100%;
-  }
-  .revision-controls select {
-    max-width: none;
-  }
-  .formatbar {
-    padding-inline: 12px;
+  .formatbar small {
+    font-size: 10px;
   }
 }
 @media (max-width: 1100px) {

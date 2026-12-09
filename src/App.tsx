@@ -423,7 +423,7 @@ export default function App() {
             <div className="document-heading">
               {active && (
                 <label className="document-title">
-                  <span>Document name</span>
+                  <span className="visually-hidden">Document name</span>
                   <input
                     aria-label="Document title"
                     value={active.title}
@@ -438,8 +438,11 @@ export default function App() {
                   <span
                     className={`save-status ${dirty ? "unsaved" : "saved"}`}
                     role="status"
+                    title={dirty ? "Unsaved changes" : "Saved"}
                   >
-                    {dirty ? "Unsaved changes" : "Saved"}
+                    <span className="save-status-text">
+                      {dirty ? "Unsaved changes" : "Saved"}
+                    </span>
                   </span>
                 )}
                 <button
@@ -451,13 +454,26 @@ export default function App() {
                   Save
                 </button>
               </div>
+              <button
+                className="document-menu-trigger"
+                popoverTarget="document-actions"
+                aria-label="Document actions"
+                title="History, print, import and export"
+              >
+                <span aria-hidden="true">•••</span>
+              </button>
             </div>
-            <div className="document-actions">
+            <div
+              className="document-actions"
+              id="document-actions"
+              popover="auto"
+            >
               <div
                 className="revision-controls"
                 role="group"
                 aria-label="Document history"
               >
+                <span className="action-heading">Version history</span>
                 <label>
                   <span className="visually-hidden">Saved revisions</span>
                   <select
@@ -579,14 +595,24 @@ export default function App() {
               >
                 <div className="format-controls">
                   {[
-                    "bold",
-                    "italic",
-                    "insertUnorderedList",
-                    "insertOrderedList",
-                  ].map((cmd) => (
+                    { command: "bold", label: "Bold", icon: "B" },
+                    { command: "italic", label: "Italic", icon: "I" },
+                    {
+                      command: "insertUnorderedList",
+                      label: "Bullets",
+                      icon: "• ≡",
+                    },
+                    {
+                      command: "insertOrderedList",
+                      label: "Numbered list",
+                      icon: "1. ≡",
+                    },
+                  ].map(({ command: cmd, label, icon }) => (
                     <button
                       key={cmd}
                       className={`format-${cmd}`}
+                      aria-label={label}
+                      title={label}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
                         const doc = frame.current?.contentDocument;
@@ -601,16 +627,7 @@ export default function App() {
                         }
                       }}
                     >
-                      {
-                        (
-                          {
-                            bold: "Bold",
-                            italic: "Italic",
-                            insertUnorderedList: "Bullets",
-                            insertOrderedList: "Numbered list",
-                          } as any
-                        )[cmd]
-                      }
+                      {icon}
                     </button>
                   ))}
                 </div>
