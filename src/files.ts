@@ -18,6 +18,16 @@ export function clean(html: string) {
     FORBID_ATTR: ["contenteditable"],
   });
 }
+export function hasUnsupportedHTML(html: string) {
+  // Compare DOM serialization on both sides so entity spelling and other
+  // harmless parser normalization are not mistaken for removed active content.
+  // Templates keep the comparison detached and their contents inert.
+  const original = document.createElement("template");
+  const sanitized = document.createElement("template");
+  original.innerHTML = html;
+  sanitized.innerHTML = clean(html);
+  return original.innerHTML !== sanitized.innerHTML;
+}
 export function frameSource(doc: Snapshot, editable = true) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'"><style>${doc.css.replace(/<\/style/gi, "<\\/style")}</style></head><body ${editable ? 'contenteditable="true"' : ""}>${clean(doc.html)}</body></html>`;
 }

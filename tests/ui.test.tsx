@@ -29,7 +29,13 @@ import {
   STORAGE_KEY,
   undo,
 } from "../src/documents";
-import { clean, frameSource, exportSource, importSource } from "../src/files";
+import {
+  clean,
+  frameSource,
+  exportSource,
+  importSource,
+  hasUnsupportedHTML,
+} from "../src/files";
 import JSZip from "jszip";
 afterEach(() => {
   cleanup();
@@ -181,6 +187,28 @@ it("sanitizes active HTML and enforces iframe CSP", () => {
   expect(source).toContain("default-src 'none'");
   expect(source).toContain("color: red");
 });
+it.each([
+  '<p class="slide">&mdash; &ndash; &rarr; &nbsp; &amp; &lt; &#947; &#x3b3;</p>',
+  "<p>— – → · γ</p>",
+  '<p title="A &amp; B">&lt;script&gt; is text</p>',
+  '<div class="slide"><p>Safe</p></div>',
+])("accepts harmless HTML serialization differences: %s", (html) => {
+  expect(hasUnsupportedHTML(html)).toBe(false);
+});
+it.each([
+  "<script>alert(1)</script><p>Safe</p>",
+  '<p onclick="alert(1)">Click</p>',
+  '<img src="x" onerror="alert(1)">',
+  '<a href="javascript:alert(1)">Click</a>',
+  '<a href="java&#x73;cript:alert(1)">Click</a>',
+  "<form><input></form>",
+  '<iframe src="https://example.com"></iframe>',
+  '<object data="https://example.com"></object>',
+  '<link rel="stylesheet" href="https://example.com/style.css">',
+  "<style>p { color: red }</style>",
+])("still rejects unsupported active HTML: %s", (html) => {
+  expect(hasUnsupportedHTML(html)).toBe(true);
+});
 it("exports HTML and CSS together with a one click source bundle", async () => {
   const blob = await exportSource({
     html: "<h1>Hello</h1>",
@@ -262,6 +290,8 @@ it.each([
   "after failure",
   "stale",
   "unchanged",
+  "entities",
+  "active content",
 ] as const)("checkpoints assistant edits: %s", async (scenario) => {
   const initial = { ...createDoc(), html: "<p>Original</p>" };
   localStorage.setItem(STORAGE_KEY, JSON.stringify([initial]));
@@ -304,9 +334,13 @@ it.each([
                       revision: scenario === "stale" ? 0 : 1,
                       oldLines: "1 <p>Human draft</p>",
                       newLines:
-                        scenario === "unchanged"
-                          ? "1 <p>Human draft</p>"
-                          : "1 <p>Assistant edit</p>",
+                        scenario === "entities"
+                          ? "1 <p>&mdash; &ndash; &rarr; &nbsp; &amp; γ</p>"
+                          : scenario === "active content"
+                            ? '1 <p onclick="bad()">Unsafe</p>'
+                            : scenario === "unchanged"
+                              ? "1 <p>Human draft</p>"
+                              : "1 <p>Assistant edit</p>",
                     },
                   },
                 },
@@ -347,6 +381,11 @@ it.each([
     expect(undo(saved).html).toBe("<p>Human draft</p>");
     expect(undo(undo(saved)).html).toBe(initial.html);
     expect(screen.getByRole("status").textContent).toBe("Saved");
+  } else if (scenario === "entities") {
+    const [saved] = loadDocs(localStorage);
+    expect(saved.html).toBe("<p>&mdash; &ndash; &rarr; &nbsp; &amp; γ</p>");
+    expect(writes.map((d) => d.revision)).toEqual([1, 2]);
+    expect(undo(saved).html).toBe("<p>Human draft</p>");
   } else if (scenario === "unchanged") {
     expect(writes).toHaveLength(2);
     expect(writes.map((d) => d.revision)).toEqual([1, 1]);

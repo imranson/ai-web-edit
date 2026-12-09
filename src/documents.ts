@@ -153,10 +153,12 @@ export function readDoc(doc: Doc, source: Source, start = 1, end = start + 79) {
 }
 function numbered(text: string) {
   if (!text) return [];
-  return text.split("\n").map((s) => {
+  return text.split("\n").map((s, i) => {
     const m = /^([1-9]\d*) (.*)$/.exec(s);
     if (!m)
-      throw Error("Every line must have a line number, space, and contents");
+      throw Error(
+        `Every line must have a line number, space, and contents (payload row ${i + 1}). Encode a blank source line as a number plus a space, e.g. "12 "; do not append an unnumbered trailing newline. No edit was applied.`,
+      );
     return { n: Number(m[1]), text: m[2] };
   });
 }
@@ -181,11 +183,13 @@ export function editDoc(
   const start = old[0].n;
   for (const [i, line] of old.entries())
     if (line.n !== start + i || lines[line.n - 1] !== line.text)
-      throw Error("Old lines do not match exactly");
+      throw Error(
+        `Old lines do not match exactly at source line ${start + i}. No edit was applied. Read the affected range again and copy its actual numbered lines, not a rejected draft.`,
+      );
   for (const [i, line] of next.entries())
     if (line.n !== start + i)
       throw Error(
-        "New line numbers must be consecutive from the first old line",
+        `New line numbers must be consecutive from the first old line: expected ${start + i}, received ${line.n} at replacement row ${i + 1}. Renumber without duplicates or gaps. No edit was applied.`,
       );
   lines.splice(start - 1, old.length, ...next.map((l) => l.text));
   return change(doc, {

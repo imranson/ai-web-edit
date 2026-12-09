@@ -20,6 +20,7 @@ import {
   download,
   exportSource,
   frameSource,
+  hasUnsupportedHTML,
   importSource,
 } from "./files";
 import { runAgent } from "./agent";
@@ -279,9 +280,9 @@ export default function App() {
         );
       case "edit_doc": {
         const next = editDoc(doc, source, a.revision, a.oldLines, a.newLines);
-        if (clean(next.html) !== next.html)
+        if (hasUnsupportedHTML(next.html))
           throw Error(
-            "HTML contains unsupported active content; use document markup only",
+            "HTML contains unsupported active content. No edit was applied. Use body markup only; remove scripts, event handlers, forms, embeds, and external stylesheets. Put styles in the css source. Safe character entities and Unicode are allowed.",
           );
         const before = saveDocument(doc);
         if (!before)
@@ -395,6 +396,9 @@ export default function App() {
           {chatOpen ? "Hide chat" : "Show chat"}
         </button>
       </header>
+      <p className="browser-support">
+        This app only supports Google Chrome and Chromium-based browsers.
+      </p>
       <main>
         <aside id="document-library" className="library" hidden={!sidebarOpen}>
           <div className="panel-heading">

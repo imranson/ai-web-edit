@@ -58,6 +58,27 @@ describe("document tools and history", () => {
     expect(d.history).toHaveLength(100);
     expect(change(d, d)).toBe(d);
   });
+  it("preserves numbered blank lines and reports precise payload recovery guidance", () => {
+    const doc = { ...createDoc(), html: "a\n\nb" };
+    expect(editDoc(doc, "html", 0, "1 a\n2 \n3 b", "1 A\n2 \n3 B").html).toBe(
+      "A\n\nB",
+    );
+    expect(() => editDoc(doc, "html", 0, "1 a", "1 A\n2")).toThrow(
+      "payload row 2",
+    );
+    for (const replacement of ["1 A\n1 B", "1 A\n3 B"])
+      expect(() => editDoc(doc, "html", 0, "1 a", replacement)).toThrow(
+        /expected 2, received .*replacement row 2/,
+      );
+    expect(() => editDoc(doc, "html", 0, "1 rejected draft", "1 B")).toThrow(
+      /Read the affected range again/,
+    );
+    expect(doc.html).toBe("a\n\nb");
+    const next = editDoc(doc, "html", 0, "1 a", "1 A");
+    expect(() =>
+      editDoc(next, "css", 0, readDoc(doc, "css", 1, 1).lines, "1 p {}"),
+    ).toThrow(/Document changed/);
+  });
   it("finds regex across lines with context and output limits safely", () => {
     const d = { ...createDoc(), html: "Alpha\nbeta\nAlpha\nbeta" };
     expect(
