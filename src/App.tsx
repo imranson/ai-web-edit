@@ -22,7 +22,6 @@ import {
 } from "./files";
 import { runAgent, type Event } from "./agent";
 import type { Message, ToolCall } from "./protocol";
-export const DEFAULT_MODEL = "deepseek-v4.1-flash:1017-cloud";
 export default function App() {
   const [docs, setDocs] = useState<Doc[]>(() => {
     const d = loadDocs(localStorage);
@@ -35,11 +34,11 @@ export default function App() {
   const activeRef = useRef(active);
   activeRef.current = active;
   const [error, setError] = useState("");
-  const [settings, setSettings] = useState(false);
-  const [key, setKey] = useState("");
-  const [password, setPassword] = useState("");
-  const [model, setModel] = useState(DEFAULT_MODEL);
-  const [capacity, setCapacity] = useState(128000);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [chatOpen, setChatOpen] = useState(true);
+  const [model, setModel] = useState("");
+  const [capacity, setCapacity] = useState<number | null>(null);
+  const [capacityError, setCapacityError] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [events, setEvents] = useState<Event[]>([]);
   const [prompt, setPrompt] = useState("");
@@ -51,6 +50,23 @@ export default function App() {
   const importInput = useRef<HTMLInputElement>(null);
   const [frameVersion, setFrameVersion] = useState(0);
   const [clock, setClock] = useState(new Date());
+  useEffect(() => {
+    const abort = new AbortController();
+    fetch("/api/config", { signal: abort.signal })
+      .then(async (response) => {
+        const config = await response.json();
+        if (!response.ok)
+          throw Error(config.error || "Unable to load configuration");
+        if (abort.signal.aborted) return;
+        setModel(config.model);
+        setCapacity(config.contextCapacity);
+        setCapacityError(config.contextError || "");
+      })
+      .catch((e) => {
+        if (!abort.signal.aborted) setError((e as Error).message);
+      });
+    return () => abort.abort();
+  }, []);
   useEffect(() => {
     const t = setInterval(() => setClock(new Date()), 1000);
     return () => clearInterval(t);
@@ -124,11 +140,9 @@ export default function App() {
     resetChat();
     if (all) {
       localStorage.removeItem(STORAGE_KEY);
-      setKey("");
-      setPassword("");
     }
   }
-  const headers = { "x-ollama-key": key, "x-app-password": password };
+  const headers = {};
   async function execute(call: ToolCall, docId: string) {
     const { name, arguments: a } = call.function;
     const doc = docsRef.current.find((d) => d.id === docId);
@@ -187,7 +201,7 @@ export default function App() {
   }
   async function send(e: React.FormEvent) {
     e.preventDefault();
-    if (!prompt.trim() || !active || busy) return;
+    if (!prompt.trim() || !active || busy || !model) return;
     const initial = [...messages, { role: "user" as const, content: prompt }];
     setMessages(initial);
     setPrompt("");
@@ -248,50 +262,23 @@ export default function App() {
         <span className="muted">HTML + CSS · saved in this browser</span>
         <span className="spacer" />
         <time>{clock.toLocaleString()}</time>
-        <button onClick={() => setSettings(!settings)}>Settings</button>
+        <button
+          aria-expanded={sidebarOpen}
+          aria-controls="document-library"
+          onClick={() => setSidebarOpen((open) => !open)}
+        >
+          {sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+        </button>
+        <button
+          aria-expanded={chatOpen}
+          aria-controls="assistant-chat"
+          onClick={() => setChatOpen((open) => !open)}
+        >
+          {chatOpen ? "Hide chat" : "Show chat"}
+        </button>
       </header>
-      {settings && (
-        <section className="settings">
-          <label>
-            Model
-            <input value={model} onChange={(e) => setModel(e.target.value)} />
-          </label>
-          <label>
-            Ollama API key (memory only)
-            <input
-              type="password"
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
-            />
-          </label>
-          <label>
-            App password
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </label>
-          <label>
-            Context capacity (tokens)
-            <input
-              type="number"
-              min="1"
-              value={capacity}
-              onChange={(e) => setCapacity(Math.max(1, Number(e.target.value)))}
-            />
-          </label>
-          <button disabled={busy} onClick={() => remove(true)}>
-            Clear all files
-          </button>
-          <small>
-            Documents stay in this browser. Chat and credentials stay in memory.
-            Requested content is sent to Ollama Cloud.
-          </small>
-        </section>
-      )}
       <main>
-        <aside className="library">
+        <aside id="document-library" className="library" hidden={!sidebarOpen}>
           <button disabled={busy} onClick={add}>
             + New document
           </button>
@@ -310,6 +297,9 @@ export default function App() {
           <span className="spacer" />
           <button disabled={busy || !active} onClick={() => remove()}>
             Delete document
+          </button>
+          <button disabled={busy || !docs.length} onClick={() => remove(true)}>
+            Clear all files
           </button>
         </aside>
         <section className="workspace">
@@ -440,7 +430,7 @@ export default function App() {
             </div>
           )}
         </section>
-        <section className="chat">
+        <section id="assistant-chat" className="chat" hidden={!chatOpen}>
           <div className="toolbar">
             <strong>Assistant</strong>
             <span className="spacer" />
@@ -452,16 +442,31 @@ export default function App() {
             <span>
               {usage === null
                 ? "Context: awaiting model usage"
-                : `Context: ${usage.toLocaleString()} / ${capacity.toLocaleString()} tokens (${Math.round((usage / capacity) * 100)}%)`}
+                : capacity === null
+                  ? `Context: ${usage.toLocaleString()} tokens · capacity unavailable`
+                  : `Context: ${usage.toLocaleString()} / ${capacity.toLocaleString()} tokens (${Math.round((usage / capacity) * 100)}%)`}
             </span>
-            <progress value={usage || 0} max={capacity} />
-            <small>Capacity is configurable; usage comes from Ollama.</small>
+            {capacity !== null && (
+              <progress
+                aria-label="Context usage"
+                value={usage || 0}
+                max={capacity}
+              />
+            )}
+            <small>
+              {capacityError
+                ? `Capacity unavailable: ${capacityError}`
+                : capacity !== null
+                  ? `Model capacity: ${capacity.toLocaleString()} tokens · from Ollama`
+                  : "Loading model capacity…"}
+            </small>
           </div>
           <div className="transcript" aria-live="polite">
             {!messages.length && (
               <p className="muted">
                 Ask for a draft, a revision, research, or help with any writing
-                task. You can keep editing while the assistant works.
+                task. You can keep editing while the assistant works. Requested
+                content is sent to Ollama Cloud; chat stays in memory.
               </p>
             )}
             {messages
@@ -516,7 +521,7 @@ export default function App() {
               }}
             />
             <div className="toolbar">
-              <small>{model}</small>
+              <small>{model || "Loading model…"}</small>
               <span className="spacer" />
               {busy ? (
                 <button
@@ -526,7 +531,10 @@ export default function App() {
                   Stop
                 </button>
               ) : (
-                <button disabled={!active || !prompt.trim()} type="submit">
+                <button
+                  disabled={!active || !prompt.trim() || !model}
+                  type="submit"
+                >
                   Send
                 </button>
               )}

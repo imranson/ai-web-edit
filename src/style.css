@@ -7,6 +7,9 @@
 * {
   box-sizing: border-box;
 }
+[hidden] {
+  display: none !important;
+}
 body {
   margin: 0;
 }
@@ -52,7 +55,8 @@ textarea:focus {
 header {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 10px;
+  flex-wrap: wrap;
   padding: 9px 14px;
   background: #192c40;
   color: #fff;
@@ -105,7 +109,7 @@ nav button {
 }
 .workspace {
   flex: 1;
-  min-width: 280px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
@@ -222,21 +226,6 @@ details {
 summary {
   padding: 8px;
   cursor: pointer;
-}
-.settings {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 12px;
-  border-bottom: 1px solid #ccd;
-}
-.settings label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.settings small {
-  width: 100%;
 }
 .error {
   background: #fff0ee;

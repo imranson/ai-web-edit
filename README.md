@@ -1,6 +1,6 @@
 # Writer
 
-General purpose TypeScript writing app for Ollama Cloud. React + Vite frontend, Express server; documents and their undo history live in the current browser's local storage. No server database or document account system is needed. Browser profiles isolate users; clearing browser storage removes their files. Chats and credentials are held in memory and reset on reload. The UI explains which content is sent to Ollama.
+General purpose TypeScript writing app for Ollama Cloud. React + Vite frontend, Express server; documents and their undo history live in the current browser's local storage. No server database or document account system is needed. Browser profiles isolate users; clearing browser storage removes their files. Chats are held in memory and reset on reload. Server credentials and the model are configured through environment variables. The UI explains which content is sent to Ollama.
 
 ## Run
 
@@ -8,21 +8,23 @@ Requires Node 22.19+ (use Node 22 on Railway).
 
 ```sh
 npm ci
+cp .env.example .env
+# Set OLLAMA_API_KEY in .env.
 npm run dev
 ```
 
-Open http://localhost:5173. Enter your Ollama API key in Settings. Alternatively, export `OLLAMA_API_KEY` and `APP_PASSWORD` in the server environment, then enter the password in Settings. `.env.example` lists the variables; environment files are not automatically loaded. For local development you may use Node's `--env-file` support or export the variables in your shell.
+Open http://localhost:5173. The server automatically loads `.env` on startup; existing process environment variables take precedence. Set `OLLAMA_API_KEY` and optionally `OLLAMA_MODEL` and `PORT` (see `.env.example`). Credentials remain on the server. Restart the server after changing configuration. If you change `PORT` for development, also update Vite's API proxy target.
 
 ```sh
 npm run build
 npm start
 ```
 
-Production listens on `0.0.0.0:$PORT` (3001 by default), serving frontend and API together. Default model is exactly `deepseek-v4.1-flash:1017-cloud`; change it in Settings if your Ollama account does not provide that model. There is no silent fallback. Live model availability and inference require a valid Ollama key.
+Production listens on `0.0.0.0:$PORT` (3001 by default), serving frontend and API together. Default model is exactly `deepseek-v4.1-flash:1017-cloud`; set `OLLAMA_MODEL` in `.env` if your Ollama account does not provide that model. There is no silent fallback. Live model availability and inference require a valid Ollama key.
 
 ## Railway
 
-Deploy this repository as a Railway service. `railway.json` supplies the build, start command, health check, and restart policy. Set `NIXPACKS_NODE_VERSION=22`. Set `OLLAMA_API_KEY` and a strong `APP_PASSWORD`, or leave both unset and let users enter their own keys. A shared server key cannot be used without an app password. Railway provides `PORT` and HTTPS. No volume or database is required. Deployment has been prepared locally; this repository does not contain Railway credentials or a deployed service.
+Deploy this repository as a Railway service. `railway.json` supplies the build, start command, health check, and restart policy. Set `NIXPACKS_NODE_VERSION=22`. Set `OLLAMA_API_KEY`; optionally set `OLLAMA_MODEL`. Railway provides `PORT` and HTTPS. No volume or database is required. Deployment has been prepared locally; this repository does not contain Railway credentials or a deployed service.
 
 HTML uses `Cache-Control: no-cache` so every visit revalidates it. Content-hashed JS/CSS assets use one-year immutable caching. Missing assets return an error rather than the SPA HTML. There is no service worker to retain an obsolete app shell.
 
@@ -49,7 +51,9 @@ Example edit arguments:
 }
 ```
 
-Context usage comes from Ollama's latest prompt/output counts. The capacity setting is user-configurable (128,000 initially); it is not asserted to be the model's discovered limit. Start New chat to reset conversation context. History is not automatically truncated or summarized.
+Context usage comes from Ollama's latest prompt/output counts. Capacity is fetched for `OLLAMA_MODEL` from `https://ollama.com/api/show`, using the model architecture's `context_length` metadata. If metadata is unavailable, the UI reports that and omits the percentage and capacity bar; it never substitutes a fixed limit. Start New chat to reset conversation context. History is not automatically truncated or summarized.
+
+The header has independent sidebar and chat toggles. Collapsing a panel preserves chat, drafts, and any running request, and gives the document more room. Document deletion and Clear all files are in the sidebar.
 
 ## Files and PDF
 
@@ -65,4 +69,4 @@ npm test
 npm audit
 ```
 
-Vitest unit/integration tests cover numbered read/edit/search tools, safety and concurrent revision conflicts, undo, multiple-document browser storage/deletion, visual edits, source ZIP round trips and sanitization, PDF print invocation, Markdown chat, token usage and New chat, streamed tool cycles, stop, upstream errors, API authentication, math, Ollama web routing, datetime injection, and production cache headers. Build before testing because cache-header integration tests inspect the production output. Provider calls are mocked; no paid live inference is run by tests. UI integration tests run in jsdom; final visual rendering, selection behavior and PDF pagination should also be checked manually in a browser.
+Vitest unit/integration tests cover numbered read/edit/search tools, safety and concurrent revision conflicts, undo, multiple-document browser storage/deletion, visual edits, source ZIP round trips and sanitization, PDF print invocation, Markdown chat, token usage and New chat, streamed tool cycles, stop, upstream errors, server-side API credentials, math, Ollama web routing, datetime injection, and production cache headers. Build before testing because cache-header integration tests inspect the production output. Provider calls are mocked; no paid live inference is run by tests. UI integration tests run in jsdom; final visual rendering, selection behavior and PDF pagination should also be checked manually in a browser.

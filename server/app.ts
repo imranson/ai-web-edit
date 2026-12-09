@@ -43,52 +43,74 @@ export function createApp(
     next();
   });
   app.get("/api/health", (_req, res) => res.json({ ok: true }));
-  app.use("/api", (req, res, next) => {
+  app.use((req, res, next) => {
+    // The reverse proxy may use an internal Host for the upstream connection.
+    // Match Express's trusted-proxy protocol with the original forwarded host,
+    // preserving its port (req.hostname omits the port).
+    const host =
+      req.get("X-Forwarded-Host")?.split(",")[0].trim() || req.get("Host");
+    const expectedOrigin = `${req.protocol}://${host}`;
     if (
+      req.path.startsWith("/api") &&
       req.headers.origin &&
-      req.headers.origin !== `${req.protocol}://${req.headers.host}`
+      req.headers.origin !== expectedOrigin
     ) {
       res.status(403).json({ error: "Origin rejected" });
       return;
     }
-    if (
-      env.APP_PASSWORD &&
-      req.headers["x-app-password"] !== env.APP_PASSWORD
-    ) {
-      res.status(401).json({ error: "Enter the app password in settings" });
-      return;
-    }
-    if (
-      env.OLLAMA_API_KEY &&
-      !env.APP_PASSWORD &&
-      !req.headers["x-ollama-key"]
-    ) {
-      res
-        .status(503)
-        .json({
-          error:
-            "Set APP_PASSWORD to protect the shared server key, or supply your own Ollama key",
-        });
-      return;
-    }
     next();
   });
-  const auth = (req: express.Request) => {
-    const key = req.headers["x-ollama-key"] || env.OLLAMA_API_KEY;
+  const auth = () => {
+    const key = env.OLLAMA_API_KEY;
     if (typeof key !== "string" || !key)
-      throw Error("Set an Ollama API key in settings or on the server");
+      throw Error("Set OLLAMA_API_KEY in .env");
     return {
       Authorization: `Bearer ${key}`,
       "Content-Type": "application/json",
     };
   };
+  const model = env.OLLAMA_MODEL?.trim() || "deepseek-v4.1-flash:1017-cloud";
+  app.get("/api/config", async (_req, res) => {
+    try {
+      const response = await fetcher("https://ollama.com/api/show", {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({ model }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok)
+        throw Error(`Ollama model metadata returned HTTP ${response.status}`);
+      const { model_info: info } = await response.json();
+      const architecture = info?.["general.architecture"];
+      const limits = Object.entries(info || {}).filter(([key]) =>
+        key.endsWith(".context_length"),
+      );
+      const capacity = architecture
+        ? info[`${architecture}.context_length`]
+        : limits.length === 1
+          ? limits[0][1]
+          : undefined;
+      if (
+        typeof capacity !== "number" ||
+        !Number.isSafeInteger(capacity) ||
+        capacity <= 0
+      )
+        throw Error("Ollama did not report a context limit for this model");
+      res.json({ model, contextCapacity: capacity });
+    } catch (error) {
+      res.json({
+        model,
+        contextCapacity: null,
+        contextError: (error as Error).message,
+      });
+    }
+  });
   app.post("/api/chat", async (req, res) => {
     const abort = new AbortController();
     res.on("close", () => abort.abort());
     try {
       const data = z
         .object({
-          model: z.string().min(1).max(200),
           messages: z
             .array(
               z.object({
@@ -106,10 +128,10 @@ export function createApp(
         .parse(req.body);
       const upstream = await fetcher("https://ollama.com/api/chat", {
         method: "POST",
-        headers: auth(req),
+        headers: auth(),
         signal: abort.signal,
         body: JSON.stringify({
-          model: data.model,
+          model,
           messages: [
             {
               role: "system",
@@ -188,7 +210,7 @@ export function createApp(
               .parse(args);
       const response = await fetcher(`https://ollama.com/api/${name}`, {
         method: "POST",
-        headers: auth(req),
+        headers: auth(),
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(60000),
       });
