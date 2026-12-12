@@ -1,7 +1,13 @@
-providers = ["node", "python"]
+# Use one provider so Node, Python, and libstdc++ share the same Nixpkgs archive.
+# The separate Python provider injects an older C++ runtime into LD_LIBRARY_PATH.
+providers = ["node"]
+
+[phases.setup]
+nixPkgs = ["...", "python312", "gcc"]
+nixLibs = ["zlib", "stdenv.cc.cc.lib"]
 
 [phases.install]
-cmds = ["npm ci", "python3 -m venv /app/.venv", "/app/.venv/bin/pip install -r requirements.txt"]
+cmds = ["npm ci", "python3 -m venv /app/.venv", "/app/.venv/bin/python -m pip install -r requirements.txt"]
 
 [variables]
 MARKITDOWN_PYTHON = "/app/.venv/bin/python"
