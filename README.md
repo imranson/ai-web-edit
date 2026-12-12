@@ -4,10 +4,12 @@ General purpose TypeScript writing app for Ollama Cloud. React + Vite frontend, 
 
 ## Run
 
-Requires Node 22.19+ (use Node 22 on Railway).
+Requires Node 22.19+ (use Node 22 on Railway) and Python 3.10+ for document parsing.
 
 ```sh
 npm ci
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
 cp .env.example .env
 # Set OLLAMA_API_KEY in .env.
 npm run dev
@@ -26,7 +28,7 @@ Production listens on `0.0.0.0:$PORT` (3001 by default), serving frontend and AP
 
 Deploy this repository as a Railway service. `railway.json` supplies the build, start command, health check, and restart policy. Set `NIXPACKS_NODE_VERSION=22`. Set `OLLAMA_API_KEY`; optionally set `OLLAMA_MODEL`. Railway provides `PORT` and HTTPS. No volume or database is required. Deployment has been prepared locally; this repository does not contain Railway credentials or a deployed service.
 
-Nixpacks runs `npm ci` in its install phase; the build command runs only `npm run build`. Repeating `npm ci` during the build tries to remove Nixpacks' mounted `node_modules/.cache` directory and fails with `EBUSY`.
+`nixpacks.toml` installs Python 3.12, the parser dependencies in `/app/.venv`, and sets `MARKITDOWN_PYTHON`. Nixpacks runs `npm ci` in its install phase; the build command runs only `npm run build`. Repeating `npm ci` during the build tries to remove Nixpacks' mounted `node_modules/.cache` directory and fails with `EBUSY`.
 
 HTML uses `Cache-Control: no-cache` so every visit revalidates it. Content-hashed JS/CSS assets use one-year immutable caching. Missing assets return an error rather than the SPA HTML. There is no service worker to retain an obsolete app shell.
 
@@ -41,6 +43,7 @@ The prompt asks for concise answers by default, short progress updates, and brie
 - `read_doc`: HTML or CSS, inclusive numbered line ranges, maximum 200 lines per call.
 - `find_doc`: safe RE2 regex search, supports i/m/s flags and patterns spanning lines, range, context (up to 10), and result limit (up to 100). RE2 intentionally excludes backreferences and lookbehind, preventing catastrophic backtracking.
 - `edit_doc`: one atomic exact replacement, requiring the current working revision and numbered old/new lines. Both sides use `lineNumber contents`, including a trailing space for a blank source line. The old text must match precisely. New numbering starts at the first old line and must remain consecutive without gaps or duplicates. Empty replacement deletes; insertions include an unchanged anchor in both sides. Validation errors identify malformed rows or expected line numbers, and mismatches direct the model to re-read the actual source. Validation rejection changes nothing. HTML and CSS share a working revision; an edit to either invalidates earlier revisions. Safe HTML entities and Unicode are accepted; the active-content check compares DOM serialization so harmless entity normalization is not treated as unsafe markup. Scripts, event handlers, forms, embeds, and external stylesheets remain rejected.
+- `insert_image`: embeds an attached image by its chat-local image ID after a specified HTML line, with the current working revision, alt text, and optional caption. It saves before and after the edit, like `edit_doc`, and rejects stale revisions or missing images. Original bytes stay in the browser and are not included in tool arguments.
 - `math`: finite scalar arithmetic and common mathematical functions, without evaluation of arbitrary JavaScript, assignments, imports, or matrices.
 - `web_search` and `web_fetch`: Ollama's authenticated hosted endpoints, with errors visible in activity.
 
@@ -74,3 +77,22 @@ npm audit
 ```
 
 Vitest unit/integration tests cover numbered read/edit/search tools, safety and concurrent revision conflicts, undo, multiple-document browser storage/deletion, visual edits, source ZIP round trips and sanitization, PDF print invocation, Markdown chat, token usage and New chat, streamed tool cycles, stop, upstream errors, server-side API credentials, math, Ollama web routing, datetime injection, and production cache headers. Build before testing because cache-header integration tests inspect the production output. Provider calls are mocked; no paid live inference is run by tests. UI integration tests run in jsdom; final visual rendering, selection behavior and PDF pagination should also be checked manually in a browser.
+
+## Assistant attachments and document images
+
+Use **Attach files** to queue up to five files (10 MB each), then Send. PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx/.xls), CSV/TSV, text, Markdown, HTML, JSON/XML, EPUB, Outlook .msg, and common raster images are accepted. Files are converted to Markdown with Microsoft's [MarkItDown](https://github.com/microsoft/markitdown); [markitdown-ocr](https://github.com/microsoft/markitdown/tree/main/packages/markitdown-ocr) adds OCR for scanned PDFs and embedded Office images. Standalone images produce text and visual descriptions for the assistant to reason about. These descriptions are not direct access to the rendered editor.
+
+Parsing uses the exact same `OLLAMA_MODEL` and server credential as chat, through [Ollama's OpenAI-compatible endpoint](https://docs.ollama.com/api/openai-compatibility). No alternate vision model is selected. Image reasoning requires that configured model to support vision; failed vision calls are surfaced instead of silently accepting incomplete OCR. Conversion is limited to three minutes and 200,000 extracted characters per file. Stop cancels the parser. Failed document uploads remain queued for retry; no partial document context is sent to chat. For insertable raster images, an OCR failure is explicitly included in the context and the original remains available for insertion; the assistant must not invent visual details. Extracted content stays in the chat until New chat, switching documents, or reload.
+
+Files are uploaded to the app server only when Send is pressed. Temporary conversion files are removed when conversion exits normally, including errors; forced process termination can leave temporary files for the host to clean up. Extracted content and image data needed for OCR are sent to Ollama Cloud. The server does not keep an attachment library. `MARKITDOWN_PYTHON` can select a Python environment; otherwise the server prefers `.venv/bin/python`, then `python3`.
+
+Attach a PNG, JPEG, WebP, or GIF in chat and ask the assistant to add it to your document. The assistant uses `insert_image` to place the original file (up to the 10 MB attachment limit), add alt text and an optional caption, and save the result. Images remain available across turns in the current chat. New chat, switching documents, or reload releases unused attachment originals; images already inserted remain embedded in the document.
+
+Use **Insert images** in the document toolbar to select one or multiple PNG, JPEG, WebP, or GIF files (10 MB each). Selected images are inserted together in selection order at the selection, or at the end when no selection exists. If any selected file cannot be read or is unsupported, the batch is left unapplied. Images are embedded as data URLs, sized to fit the document width, and remain drafts until Save. They persist in browser storage, revisions, source ZIP export/import, and browser printing. Large images increase storage and source/context size. Source ZIP imports allow up to 32 MB of extracted HTML/CSS to accommodate embedded images.
+
+Parser smoke tests use real conversion libraries and mock Ollama vision, without paid requests:
+
+```sh
+.venv/bin/python -m unittest discover -s tests -p test_parser.py
+npx vitest run tests/attachments.test.ts tests/attachments-ui.test.tsx
+```

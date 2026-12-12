@@ -1,4 +1,9 @@
 import express from "express";
+import {
+  attachmentExtensions,
+  parseAttachment,
+  type Parser,
+} from "./attachments.js";
 import path from "node:path";
 import { z } from "zod";
 import { create, all } from "mathjs";
@@ -31,6 +36,7 @@ math.import(
 export function createApp(
   fetcher: typeof fetch = fetch,
   env: NodeJS.ProcessEnv = process.env,
+  parser: Parser = parseAttachment,
 ) {
   const app = express();
   app.disable("x-powered-by");
@@ -70,6 +76,33 @@ export function createApp(
     };
   };
   const model = env.OLLAMA_MODEL?.trim() || "deepseek-v4.1-flash:1017-cloud";
+  app.post(
+    "/api/attachments",
+    express.raw({ type: "application/octet-stream", limit: "10mb" }),
+    async (req, res) => {
+      const abort = new AbortController();
+      res.on("close", () => abort.abort());
+      try {
+        const name = z.string().min(1).max(255).parse(req.query.name);
+        const extension = path.extname(name).toLowerCase();
+        if (!attachmentExtensions.has(extension))
+          throw Error("Unsupported attachment format.");
+        if (!Buffer.isBuffer(req.body) || !req.body.length)
+          throw Error("Upload a non-empty file as application/octet-stream.");
+        auth();
+        const result = await parser(
+          req.body,
+          extension,
+          { ...env, OLLAMA_MODEL: model },
+          abort.signal,
+        );
+        res.json({ name, text: result.text });
+      } catch (error) {
+        if (!res.destroyed)
+          res.status(400).json({ error: (error as Error).message });
+      }
+    },
+  );
   app.get("/api/config", async (_req, res) => {
     try {
       const response = await fetcher("https://ollama.com/api/show", {
@@ -241,6 +274,23 @@ export function createApp(
     res.setHeader("Cache-Control", "no-cache");
     res.sendFile(path.resolve("dist/index.html"));
   });
+  app.use(
+    (
+      error: any,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction,
+    ) => {
+      res
+        .status(error.status === 413 ? 413 : 400)
+        .json({
+          error:
+            error.status === 413
+              ? "File or request is too large (10 MB per attachment)."
+              : "Invalid request.",
+        });
+    },
+  );
   return app;
 }
 import { parse } from "mathjs";

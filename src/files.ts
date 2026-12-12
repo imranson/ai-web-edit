@@ -46,8 +46,8 @@ export async function importSource(file: File): Promise<Snapshot> {
     c = zip.file("styles.css");
   if (!h || !c) throw Error("ZIP must contain document.html and styles.css");
   const [html, css] = await Promise.all([h.async("string"), c.async("string")]);
-  if (html.length + css.length > 4000000)
-    throw Error("Source too large (4 MB maximum)");
+  if (html.length + css.length > 32 * 1024 * 1024)
+    throw Error("Source too large (32 MB maximum)");
   return {
     html: clean(
       new DOMParser().parseFromString(html, "text/html").body.innerHTML,

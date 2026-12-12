@@ -1,0 +1,7 @@
+providers = ["node", "python"]
+
+[phases.install]
+cmds = ["npm ci", "python3 -m venv /app/.venv", "/app/.venv/bin/pip install -r requirements.txt"]
+
+[variables]
+MARKITDOWN_PYTHON = "/app/.venv/bin/python"

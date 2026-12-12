@@ -726,3 +726,25 @@ button.panel-toggle {
 .show-chat {
   margin-left: auto;
 }
+
+.attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.attachments > div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  font-size: 12px;
+}
+.attachments span {
+  overflow-wrap: anywhere;
+}
+.chat form > small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  margin: 6px 0;
+}
