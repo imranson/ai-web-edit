@@ -26,6 +26,36 @@ import { runAgent } from "./agent";
 import { appendActivity, activityStatus, type ChatEntry } from "./activity";
 import type { Message, ToolCall } from "./protocol";
 import { readDocuments, writeDocuments } from "./storage";
+function PanelIcon({ side, open }: { side: "left" | "right"; open: boolean }) {
+  const points =
+    (side === "left") === open ? "13 9 10 12 13 15" : "11 9 14 12 11 15";
+  return (
+    <svg
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d={side === "left" ? "M7 4v16" : "M17 4v16"} />
+      <polyline points={points} />
+    </svg>
+  );
+}
+function StorageNotice() {
+  return (
+    <p className="storage-notice">
+      Docs saved in this browser only. Clearing site data deletes them. Export
+      backups regularly (••• → Export source).
+      <span>Google Chrome / Chromium only · Save manually</span>
+    </p>
+  );
+}
 const ZOOM_LEVELS = [50, 75, 100, 125, 150, 175, 200];
 export default function App() {
   const [storedDocs, setStoredDocs] = useState<Doc[] | null>(null);
@@ -94,7 +124,6 @@ function Workspace({ storedDocs }: { storedDocs: Doc[] }) {
   const importInput = useRef<HTMLInputElement>(null);
   const messageInput = useRef<HTMLTextAreaElement>(null);
   const [frameVersion, setFrameVersion] = useState(0);
-  const [clock, setClock] = useState(new Date());
   useEffect(() => {
     const input = messageInput.current;
     if (!input || !chatOpen) return;
@@ -117,10 +146,6 @@ function Workspace({ storedDocs }: { storedDocs: Doc[] }) {
         if (!abort.signal.aborted) setError((e as Error).message);
       });
     return () => abort.abort();
-  }, []);
-  useEffect(() => {
-    const t = setInterval(() => setClock(new Date()), 1000);
-    return () => clearInterval(t);
   }, []);
   async function persist(list: Doc[]) {
     if (writing.current) return false;
@@ -423,31 +448,22 @@ function Workspace({ storedDocs }: { storedDocs: Doc[] }) {
   }
   return (
     <div className="app">
-      <header>
-        <strong>Writer</strong>
-        <span className="muted">HTML + CSS · manual saves in this browser</span>
-        <span className="spacer" />
-        <time>{clock.toLocaleString()}</time>
-        <button
-          aria-expanded={sidebarOpen}
-          aria-controls="document-library"
-          onClick={() => setSidebarOpen((open) => !open)}
-        >
-          {sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-        </button>
-        <button
-          aria-expanded={chatOpen}
-          aria-controls="assistant-chat"
-          onClick={() => setChatOpen((open) => !open)}
-        >
-          {chatOpen ? "Hide chat" : "Show chat"}
-        </button>
-      </header>
-      <p className="browser-support">
-        This app only supports Google Chrome and Chromium-based browsers.
-      </p>
       <main>
         <aside id="document-library" className="library" hidden={!sidebarOpen}>
+          <div className="sidebar-heading">
+            <strong>Writer</strong>
+            <button
+              className="panel-toggle"
+              aria-label="Hide sidebar"
+              title="Hide sidebar"
+              aria-expanded={sidebarOpen}
+              aria-controls="document-library"
+              onClick={() => setSidebarOpen(false)}
+            >
+              <PanelIcon side="left" open={true} />
+            </button>
+          </div>
+          <StorageNotice />
           <div className="panel-heading">
             Documents <span>{docs.length}</span>
           </div>
@@ -491,6 +507,18 @@ function Workspace({ storedDocs }: { storedDocs: Doc[] }) {
         <section className="workspace">
           <div className="document-toolbar">
             <div className="document-heading">
+              {!sidebarOpen && (
+                <button
+                  className="panel-toggle"
+                  aria-label="Show sidebar"
+                  title="Show sidebar"
+                  aria-expanded={sidebarOpen}
+                  aria-controls="document-library"
+                  onClick={() => setSidebarOpen(true)}
+                >
+                  <PanelIcon side="left" open={false} />
+                </button>
+              )}
               {active && (
                 <label className="document-title">
                   <span className="visually-hidden">Document name</span>
@@ -532,6 +560,18 @@ function Workspace({ storedDocs }: { storedDocs: Doc[] }) {
               >
                 <span aria-hidden="true">•••</span>
               </button>
+              {!chatOpen && (
+                <button
+                  className="panel-toggle show-chat"
+                  aria-label="Show chat"
+                  title="Show chat"
+                  aria-expanded={false}
+                  aria-controls="assistant-chat"
+                  onClick={() => setChatOpen(true)}
+                >
+                  <PanelIcon side="right" open={false} />
+                </button>
+              )}
             </div>
             <div
               className="document-actions"
@@ -773,6 +813,16 @@ function Workspace({ storedDocs }: { storedDocs: Doc[] }) {
               <span aria-hidden="true">✦</span> Assistant
             </strong>
             <span className="spacer" />
+            <button
+              className="panel-toggle"
+              aria-label="Hide chat"
+              title="Hide chat"
+              aria-expanded={chatOpen}
+              aria-controls="assistant-chat"
+              onClick={() => setChatOpen(false)}
+            >
+              <PanelIcon side="right" open={true} />
+            </button>
             <button disabled={storageBusy || busy} onClick={resetChat}>
               New chat
             </button>
