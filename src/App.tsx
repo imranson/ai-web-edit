@@ -11,7 +11,6 @@ import {
   readDoc,
   sameContent,
   saveDoc,
-  STORAGE_KEY,
   type Doc,
   type Source,
 } from "./documents";
@@ -26,9 +25,26 @@ import {
 import { runAgent } from "./agent";
 import { appendActivity, activityStatus, type ChatEntry } from "./activity";
 import type { Message, ToolCall } from "./protocol";
+import { readDocuments, writeDocuments } from "./storage";
 const ZOOM_LEVELS = [50, 75, 100, 125, 150, 175, 200];
 export default function App() {
-  const [storedDocs] = useState(() => loadDocs(localStorage));
+  const [storedDocs, setStoredDocs] = useState<Doc[] | null>(null);
+  const [failure, setFailure] = useState("");
+  useEffect(() => {
+    readDocuments()
+      .then(setStoredDocs)
+      .catch(() =>
+        setFailure("Unable to open browser storage. Reload to retry."),
+      );
+  }, []);
+  if (failure) return <p role="alert">{failure}</p>;
+  if (!storedDocs) return <p role="status">Loading documents…</p>;
+  return <Workspace storedDocs={storedDocs} />;
+}
+function Workspace({ storedDocs }: { storedDocs: Doc[] }) {
+  const writing = useRef(false);
+  const [storageBusy, setStorageBusy] = useState(false);
+  const [notice, setNotice] = useState("");
   const [docs, setDocs] = useState<Doc[]>(() =>
     storedDocs.length ? storedDocs : [createDoc()],
   );
@@ -106,9 +122,12 @@ export default function App() {
     const t = setInterval(() => setClock(new Date()), 1000);
     return () => clearInterval(t);
   }, []);
-  function persist(list: Doc[]) {
+  async function persist(list: Doc[]) {
+    if (writing.current) return false;
+    writing.current = true;
+    setStorageBusy(true);
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+      await writeDocuments(savedDocs.current, list);
       savedDocs.current = list;
       return true;
     } catch {
@@ -116,23 +135,30 @@ export default function App() {
         "Browser storage is full or unavailable. Export your documents before closing.",
       );
       return false;
+    } finally {
+      writing.current = false;
+      setStorageBusy(false);
     }
   }
-  function saveDocument(current: Doc) {
+  async function saveDocument(current: Doc) {
     const previous = baselines.current.get(current.id)!;
     const next = saveDoc(current, previous);
     const list = savedDocs.current.some((d) => d.id === current.id)
       ? savedDocs.current.map((d) => (d.id === current.id ? next : d))
       : [...savedDocs.current, next];
-    if (persist(list)) {
+    if (await persist(list)) {
       baselines.current.set(next.id, next);
       setRevisionChoice(null);
-      update(next);
+      const latest = docsRef.current.find((d) => d.id === current.id);
+      if (latest === current) update(next);
+      else if (latest)
+        update({ ...latest, revision: next.revision, history: next.history });
       setError("");
       return next;
     }
   }
   function save() {
+    if (writing.current) return;
     if (activeRef.current) saveDocument(activeRef.current);
   }
   useEffect(() => {
@@ -228,7 +254,7 @@ export default function App() {
     setDocs(list);
     select(doc.id);
   }
-  function remove(all = false) {
+  async function remove(all = false) {
     if (
       !confirm(
         all
@@ -238,14 +264,35 @@ export default function App() {
     )
       return;
     const saved = all ? [] : savedDocs.current.filter((d) => d.id !== id);
-    if (!persist(saved)) return;
+    if (!(await persist(saved))) return;
     const list = all ? [] : docsRef.current.filter((d) => d.id !== id);
     docsRef.current = list;
     setDocs(list);
     setId(list[0]?.id);
     resetChat();
-    if (all) {
-      localStorage.removeItem(STORAGE_KEY);
+  }
+  async function migrate() {
+    if (writing.current) return;
+    try {
+      const legacy = loadDocs(localStorage);
+      const additions = legacy.filter(
+        (d) => !docsRef.current.some((existing) => existing.id === d.id),
+      );
+      if (!additions.length) {
+        setNotice("No additional legacy documents to import.");
+        return;
+      }
+      if (!(await persist([...savedDocs.current, ...additions]))) return;
+      additions.forEach((d) => baselines.current.set(d.id, d));
+      const list = [...docsRef.current, ...additions];
+      docsRef.current = list;
+      setDocs(list);
+      select(additions[0].id);
+      setNotice(
+        `Imported ${additions.length} documents. Originals remain in localStorage; existing documents were skipped.`,
+      );
+    } catch {
+      setError("Unable to read legacy browser storage. Originals were kept.");
     }
   }
   const headers = {};
@@ -284,7 +331,7 @@ export default function App() {
           throw Error(
             "HTML contains unsupported active content. No edit was applied. Use body markup only; remove scripts, event handlers, forms, embeds, and external stylesheets. Put styles in the css source. Safe character entities and Unicode are allowed.",
           );
-        const before = saveDocument(doc);
+        const before = await saveDocument(doc);
         if (!before)
           throw Error(
             "Unable to save before assistant edit. No edit was applied.",
@@ -296,7 +343,7 @@ export default function App() {
         };
         update(edited);
         syncFrame();
-        if (!saveDocument(edited))
+        if (!(await saveDocument(edited)))
           throw Error(
             "Assistant edit applied but could not be saved. Changes remain unsaved; use Save to retry.",
           );
@@ -406,7 +453,7 @@ export default function App() {
           </div>
           <button
             className="primary new-document"
-            disabled={busy}
+            disabled={storageBusy || busy}
             onClick={add}
           >
             + New document
@@ -414,7 +461,7 @@ export default function App() {
           <nav aria-label="Documents">
             {docs.map((d) => (
               <button
-                disabled={busy}
+                disabled={storageBusy || busy}
                 className={d.id === id ? "selected" : ""}
                 aria-current={d.id === id ? "page" : undefined}
                 title={d.title}
@@ -428,14 +475,14 @@ export default function App() {
           <span className="spacer" />
           <button
             className="destructive"
-            disabled={busy || !active}
+            disabled={storageBusy || busy || !active}
             onClick={() => remove()}
           >
             Delete document
           </button>
           <button
             className="destructive"
-            disabled={busy || !docs.length}
+            disabled={storageBusy || busy || !docs.length}
             onClick={() => remove(true)}
           >
             Clear all files
@@ -470,7 +517,7 @@ export default function App() {
                 )}
                 <button
                   className="primary"
-                  disabled={!active || !dirty}
+                  disabled={storageBusy || !active || !dirty}
                   onClick={save}
                   title="Save document (⌘/Ctrl+S)"
                 >
@@ -502,7 +549,7 @@ export default function App() {
                   <select
                     aria-label="Saved revisions"
                     value={selectedRevision ?? ""}
-                    disabled={busy || !saved}
+                    disabled={storageBusy || busy || !saved}
                     onChange={(e) =>
                       saved &&
                       setRevisionChoice({
@@ -530,7 +577,7 @@ export default function App() {
                   </select>
                 </label>
                 <button
-                  disabled={busy || !saved}
+                  disabled={storageBusy || busy || !saved}
                   title="Load as a draft; Save keeps it as a new revision."
                   onClick={() => {
                     if (!active || !saved || selectedRevision === undefined)
@@ -575,10 +622,13 @@ export default function App() {
                   Export source
                 </button>
                 <button
-                  disabled={busy}
+                  disabled={storageBusy || busy}
                   onClick={() => importInput.current?.click()}
                 >
                   Import source
+                </button>
+                <button disabled={storageBusy || busy} onClick={migrate}>
+                  Import old localStorage documents
                 </button>
               </div>
             </div>
@@ -723,7 +773,7 @@ export default function App() {
               <span aria-hidden="true">✦</span> Assistant
             </strong>
             <span className="spacer" />
-            <button disabled={busy} onClick={resetChat}>
+            <button disabled={storageBusy || busy} onClick={resetChat}>
               New chat
             </button>
           </div>
@@ -858,6 +908,12 @@ export default function App() {
           </form>
         </section>
       </main>
+      {notice && (
+        <div role="status">
+          {notice}
+          <button onClick={() => setNotice("")}>Dismiss</button>
+        </div>
+      )}
       {error && (
         <div role="alert" className="error">
           {error}
